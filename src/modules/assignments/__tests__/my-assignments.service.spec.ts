@@ -15,6 +15,7 @@ import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { LessonAssignment } from "../entities/lesson-assignment.entity";
 import { AssignmentRole } from "../enums/assignment-role.enum";
 import { AssignmentSource } from "../enums/assignment-source.enum";
+import { AssignmentStatusReason } from "../enums/assignment-status-reason.enum";
 import { AssignmentStatus } from "../enums/assignment-status.enum";
 import { LessonStaffCounterService } from "../services/lesson-staff-counter.service";
 import { MyAssignmentsService } from "../services/my-assignments.service";
@@ -139,7 +140,9 @@ describe("MyAssignmentsService", () => {
 
       const result = await service.listMine(MEMBER, {});
 
-      expect(listing.findAgendaBetween).toHaveBeenCalledWith("2026-03-09", "2026-04-05");
+      expect(listing.findAgendaBetween).toHaveBeenCalledWith("2026-03-09", "2026-04-05", {
+        includeCancelled: true,
+      });
       expect(result).toMatchObject({ from: "2026-03-09", to: "2026-04-05" });
 
       listing.findAgendaBetween.mockClear();
@@ -158,12 +161,25 @@ describe("MyAssignmentsService", () => {
 
       await service.listMine(MEMBER, { from: "2026-03-09", to: "2026-03-20" });
 
-      expect(listing.findAgendaBetween).toHaveBeenCalledWith("2026-03-09", "2026-03-20");
+      expect(listing.findAgendaBetween).toHaveBeenCalledWith("2026-03-09", "2026-03-20", {
+        includeCancelled: true,
+      });
       expect(repository.find).toHaveBeenCalledTimes(1);
       expect(repository.find).toHaveBeenCalledWith({
         where: { personId: PERSON_ID, lessonId: In([lessonId(1), lessonId(2)]) },
         order: { createdAt: "DESC", id: "DESC" },
       });
+    });
+
+    it("asks the agenda with the cancelled lessons for listMine and without them for listOpen (GUS-201)", async () => {
+      await service.listMine(MEMBER, { from: "2026-03-09", to: "2026-03-20" });
+      await service.listOpen(MEMBER, { from: "2026-03-09", to: "2026-03-20" });
+
+      // listOpen passes exactly two arguments: the default of the agenda leaves the cancelled out.
+      expect(listing.findAgendaBetween.mock.calls).toEqual([
+        ["2026-03-09", "2026-03-20", { includeCancelled: true }],
+        ["2026-03-09", "2026-03-20"],
+      ]);
     });
 
     it("keeps one item per lesson: the active assignment if there is one, else the latest", async () => {
@@ -255,6 +271,88 @@ describe("MyAssignmentsService", () => {
       expect(result.totals).toEqual({ upcoming: 0, confirmed: 0, pending: 0, openLessons: 0 });
     });
 
+    it("lists the assignment and the application of a cancelled lesson as cancelled and expired with lesson_cancelled, in the order of the agenda, and counts them in no total (GUS-201)", async () => {
+      state.agenda = [
+        buildRef(1),
+        buildRef(2, { status: LessonStatus.CANCELLED }),
+        buildRef(3, { status: LessonStatus.CANCELLED }),
+        buildRef(4),
+      ];
+      // As the cancellation of the lesson leaves them (GUS-179): the assignment of the board is
+      // cancelled and the application that nobody decided is expired, both with the reason.
+      state.rows = [
+        buildAssignment(4, 4, { status: AssignmentStatus.PENDING }),
+        buildAssignment(3, 3, {
+          status: AssignmentStatus.EXPIRED,
+          statusReason: AssignmentStatusReason.LESSON_CANCELLED,
+        }),
+        buildAssignment(2, 2, {
+          status: AssignmentStatus.CANCELLED,
+          statusReason: AssignmentStatusReason.LESSON_CANCELLED,
+          source: AssignmentSource.DIRECT,
+        }),
+        buildAssignment(1, 1, {
+          status: AssignmentStatus.CONFIRMED,
+          source: AssignmentSource.DIRECT,
+        }),
+      ];
+
+      const result = await service.listMine(MEMBER, {});
+
+      // The cancelled lessons stay among the others, in the order of the agenda.
+      expect(
+        result.items.map((item) => [
+          item.lesson.id,
+          item.lesson.status,
+          item.status,
+          item.statusReason,
+        ]),
+      ).toEqual([
+        [lessonId(1), LessonStatus.PLANNED, AssignmentStatus.CONFIRMED, null],
+        [
+          lessonId(2),
+          LessonStatus.CANCELLED,
+          AssignmentStatus.CANCELLED,
+          AssignmentStatusReason.LESSON_CANCELLED,
+        ],
+        [
+          lessonId(3),
+          LessonStatus.CANCELLED,
+          AssignmentStatus.EXPIRED,
+          AssignmentStatusReason.LESSON_CANCELLED,
+        ],
+        [lessonId(4), LessonStatus.PLANNED, AssignmentStatus.PENDING, null],
+      ]);
+      // Only the lessons 1 and 4 are in the totals.
+      expect(result.totals).toEqual({ upcoming: 2, confirmed: 1, pending: 1, openLessons: 0 });
+    });
+
+    it("keeps a cancelled lesson out of every total, even with a stored confirmed or pending (a lesson cancelled before GUS-179)", async () => {
+      state.agenda = [
+        buildRef(1, { status: LessonStatus.CANCELLED }),
+        buildRef(2, { status: LessonStatus.CANCELLED }),
+      ];
+      // Cancelled before its assignments were ended with it: no reason, and the stored status is
+      // still an active one.
+      state.rows = [
+        buildAssignment(2, 2, { status: AssignmentStatus.PENDING }),
+        buildAssignment(1, 1, {
+          status: AssignmentStatus.CONFIRMED,
+          source: AssignmentSource.DIRECT,
+        }),
+      ];
+
+      const result = await service.listMine(MEMBER, {});
+
+      // What is stored, as every list answers it (statusAsOf): the confirmed one stays confirmed,
+      // and the application of a cancelled lesson reads expired.
+      expect(result.items.map((item) => [item.lesson.id, item.status, item.statusReason])).toEqual([
+        [lessonId(1), AssignmentStatus.CONFIRMED, null],
+        [lessonId(2), AssignmentStatus.EXPIRED, null],
+      ]);
+      expect(result.totals).toEqual({ upcoming: 0, confirmed: 0, pending: 0, openLessons: 0 });
+    });
+
     it("counts upcoming as confirmed plus pending, with every total present when zero", async () => {
       await expect(service.listMine(MEMBER, {})).resolves.toEqual({
         from: "2026-03-09",
@@ -303,6 +401,22 @@ describe("MyAssignmentsService", () => {
       expect(mine.totals.openLessons).toBe(open.length);
       expect(mine.items.map((item) => item.lesson.id)).toEqual([lessonId(3), lessonId(6)]);
       expect(mine.totals.confirmed).toBe(1);
+    });
+
+    it("never counts staff for a cancelled lesson, so openLessons stays the length of listOpen (GUS-201)", async () => {
+      // The mock answers the same agenda to both calls, the cancelled lesson included: what keeps
+      // it out is the filter of openLessonsOf, not the read of the agenda.
+      state.agenda = [buildRef(1), buildRef(2, { status: LessonStatus.CANCELLED }), buildRef(3)];
+
+      const mine = await service.listMine(MEMBER, {});
+      const open = await service.listOpen(MEMBER, {});
+
+      expect(staffCounter.countConfirmedStaff.mock.calls).toEqual([
+        [[lessonId(1), lessonId(3)]],
+        [[lessonId(1), lessonId(3)]],
+      ]);
+      expect(open.map((item) => item.lesson.id)).toEqual([lessonId(1), lessonId(3)]);
+      expect(mine.totals.openLessons).toBe(open.length);
     });
 
     it("does not read assignments nor count staff for an empty agenda", async () => {

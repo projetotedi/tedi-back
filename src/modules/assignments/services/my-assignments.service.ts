@@ -5,6 +5,7 @@ import {
   LessonAgendaRef,
   LessonListingService,
 } from "@modules/lessons/services/lesson-listing.service";
+import { LessonStatus } from "@modules/lessons/services/lessons.service";
 import { todayInAppTimeZone } from "@shared/dates/calendar-date";
 import { Clock } from "@shared/dates/clock";
 import { AuthUser } from "@shared/decorators/auth-user.type";
@@ -39,8 +40,10 @@ function holdsPlace(assignment: LessonAssignment | undefined): boolean {
  * never asked (its scope `all` would give the superadmin anyone's lessons, H4).
  *
  * Both take the same period (`resolveMyLessonsPeriod`: today and four weeks by default, at most 42
- * days) and read the lessons that will happen in it through `LessonListingService.findAgendaBetween`
- * (not cancelled, of classes that are not archived). Neither carries the note of an assignment.
+ * days) and read its lessons through `LessonListingService.findAgendaBetween`, of classes that are
+ * not archived: "Minhas aulas" reads them with the cancelled ones, so the member sees that her lesson
+ * was cancelled (GUS-201), and the lessons with an open place read them without, since a cancelled
+ * lesson has no place. Neither carries the note of an assignment.
  *
  * Plain reads: no transaction, no lock, no event. Each call costs a fixed number of queries,
  * whatever the number of lessons: the agenda (classes and lessons), the assignments of the member in
@@ -60,12 +63,16 @@ export class MyAssignmentsService {
    * "Minhas aulas": one item per lesson of the period where the member has an assignment, with the
    * latest status of hers in it (the active one when there is one, else the latest declined or
    * cancelled, so a declined application shows as declined and a new application replaces it), the
-   * soonest lesson first. The totals of the top of the screen, every key always present:
-   * `upcoming` (pending plus confirmed), `confirmed`, `pending` and `openLessons`, the number of
-   * lessons `listOpen` answers for the same period, counted by the same rule. Declined, cancelled
-   * and expired items are listed and counted in no total: with a `from` before today, a pending
-   * application of a lesson before today is answered as `expired` (`statusAsOf`, GUS-179), and the
-   * totals count the statuses as answered.
+   * soonest lesson first. A cancelled lesson is an item too (GUS-201, X6), among the others and in
+   * the order of the agenda: the assignment its cancellation ended is answered `cancelled` and the
+   * application `expired`, both with `statusReason` `lesson_cancelled` (GUS-179). The totals of the
+   * top of the screen, every key always present: `upcoming` (pending plus confirmed), `confirmed`,
+   * `pending` and `openLessons`, the number of lessons `listOpen` answers for the same period,
+   * counted by the same rule. Declined, cancelled and expired items are listed and counted in no
+   * total: with a `from` before today, a pending application of a lesson before today is answered
+   * as `expired` (`statusAsOf`, GUS-179), and the totals count the statuses as answered. A cancelled
+   * lesson counts in no total, whatever the status of its item (X7): one cancelled before GUS-179
+   * can still hold a stored `confirmed` or `pending` assignment (X10).
    *
    * 400 INVALID_DATE_RANGE and 400 DATE_RANGE_TOO_LONG come before anything is read.
    */
@@ -76,7 +83,9 @@ export class MyAssignmentsService {
     const today = todayInAppTimeZone(this.clock.now());
     const period = resolveMyLessonsPeriod(query, today);
 
-    const agenda = await this.listing.findAgendaBetween(period.from, period.to);
+    const agenda = await this.listing.findAgendaBetween(period.from, period.to, {
+      includeCancelled: true,
+    });
     const latest = await this.latestAssignmentsByLesson(actor.id, agenda);
 
     const items = agenda.flatMap((ref) => {
@@ -85,8 +94,9 @@ export class MyAssignmentsService {
     });
     const open = await this.openLessonsOf(agenda, latest, today);
 
-    const confirmed = items.filter((item) => item.status === AssignmentStatus.CONFIRMED).length;
-    const pending = items.filter((item) => item.status === AssignmentStatus.PENDING).length;
+    const counted = items.filter((item) => item.lesson.status !== LessonStatus.CANCELLED);
+    const confirmed = counted.filter((item) => item.status === AssignmentStatus.CONFIRMED).length;
+    const pending = counted.filter((item) => item.status === AssignmentStatus.PENDING).length;
 
     return {
       from: period.from,
@@ -150,10 +160,13 @@ export class MyAssignmentsService {
 
   /**
    * The ONE definition of "a lesson with an open place for you", shared by the list and by the total
-   * of "Minhas aulas": the lessons of active classes (`classActive`) that still take applications
-   * (the rules `applyToLesson` checks with CLASS_NOT_ACTIVE and LESSON_IN_PAST) where the member
-   * holds no place, with the confirmed staff counted ONCE for all of them, kept when `openRolesOf`
-   * is not empty. With no candidate left it counts nothing.
+   * of "Minhas aulas": the lessons that are not cancelled, of active classes (`classActive`), that
+   * still take applications (the rules `applyToLesson` checks with LESSON_CANCELLED,
+   * CLASS_NOT_ACTIVE and LESSON_IN_PAST) where the member holds no place, with the confirmed staff
+   * counted ONCE for all of them, kept when `openRolesOf` is not empty. A cancelled lesson is left
+   * out before the staff is counted, whichever agenda comes in: "Minhas aulas" reads the cancelled
+   * lessons and `listOpen` does not, and the total is still the length of the list (GUS-201, X7).
+   * With no candidate left it counts nothing.
    */
   private async openLessonsOf(
     agenda: readonly LessonAgendaRef[],
@@ -162,7 +175,10 @@ export class MyAssignmentsService {
   ): Promise<StaffedLesson[]> {
     const candidates = agenda.filter(
       (ref) =>
-        ref.classActive && !isClosedForApplications(ref, today) && !holdsPlace(latest.get(ref.id)),
+        ref.status !== LessonStatus.CANCELLED &&
+        ref.classActive &&
+        !isClosedForApplications(ref, today) &&
+        !holdsPlace(latest.get(ref.id)),
     );
     if (candidates.length === 0) return [];
 
