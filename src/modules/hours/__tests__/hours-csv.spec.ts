@@ -7,6 +7,12 @@ import {
   CSV_BOM,
   csvCell,
   csvLine,
+  formatCsvDate,
+  formatCsvInstant,
+  formatCsvMinutes,
+  HOUR_ENTRY_CATEGORY_CSV_LABELS,
+  HOUR_ENTRY_ORIGIN_CSV_LABELS,
+  HOUR_ENTRY_STATUS_CSV_LABELS,
   HOURS_CSV_HEADER,
   hoursExportFileName,
   toHoursCsvValues,
@@ -68,45 +74,133 @@ describe("hours csv", () => {
     expect(csvLine([null, 90, "x"])).toBe('"";"90";"x"\r\n');
   });
 
-  it("maps an entry and its member to the columns of the header, in order, with the date as YYYY-MM-DD and reviewed_at in ISO 8601", () => {
+  it("writes the header in Portuguese, without any code of the API", () => {
+    expect(HOURS_CSV_HEADER).toEqual([
+      "Membro",
+      "Departamento",
+      "Categoria",
+      "Atividade",
+      "Data",
+      "Horas lançadas",
+      "Horas validadas",
+      "Situação",
+      "Origem",
+      "Observação da revisão",
+      "Revisado em",
+      "ID do lançamento",
+    ]);
+
+    const codes: string[] = [
+      ...Object.values(HourEntryCategory),
+      ...Object.values(HourEntryStatus),
+      ...Object.values(HourEntryOrigin),
+    ];
+    expect(HOURS_CSV_HEADER.filter((label) => /_/.test(label) || codes.includes(label))).toEqual(
+      [],
+    );
+  });
+
+  it.each(
+    Object.entries({
+      lesson: "Aula",
+      planning: "Planejamento",
+      event: "Evento",
+      management: "Gestão",
+      meeting: "Reunião",
+      support: "Atendimento",
+      other: "Outros",
+    }),
+  )("labels the category %s as %s", (category, label) => {
+    expect(HOUR_ENTRY_CATEGORY_CSV_LABELS[category as HourEntryCategory]).toBe(label);
+  });
+
+  it.each(
+    Object.entries({
+      pending: "Pendente",
+      approved: "Aprovado",
+      adjusted: "Ajustado",
+      rejected: "Rejeitado",
+    }),
+  )("labels the status %s as %s", (status, label) => {
+    expect(HOUR_ENTRY_STATUS_CSV_LABELS[status as HourEntryStatus]).toBe(label);
+  });
+
+  it.each(
+    Object.entries({
+      manual: "Lançado pelo membro",
+      on_behalf: "Lançado em nome do membro",
+      attendance: "Presença em aula",
+    }),
+  )("labels the origin %s as %s", (origin, label) => {
+    expect(HOUR_ENTRY_ORIGIN_CSV_LABELS[origin as HourEntryOrigin]).toBe(label);
+  });
+
+  it("has a label for every category, status and origin", () => {
+    const enums: Array<[readonly string[], Readonly<Record<string, string>>]> = [
+      [Object.values(HourEntryCategory), HOUR_ENTRY_CATEGORY_CSV_LABELS],
+      [Object.values(HourEntryStatus), HOUR_ENTRY_STATUS_CSV_LABELS],
+      [Object.values(HourEntryOrigin), HOUR_ENTRY_ORIGIN_CSV_LABELS],
+    ];
+
+    for (const [codes, labels] of enums) {
+      expect(Object.keys(labels).sort()).toEqual([...codes].sort());
+      const written = codes.map((code) => labels[code]);
+      expect(written.every((label) => typeof label === "string" && label.trim() !== "")).toBe(true);
+      expect(new Set(written).size).toBe(codes.length);
+    }
+  });
+
+  it.each([
+    [0, "00:00"],
+    [5, "00:05"],
+    [59, "00:59"],
+    [60, "01:00"],
+    [90, "01:30"],
+    [1440, "24:00"],
+  ])("formats %d minutes as %s", (minutes, text) => {
+    expect(formatCsvMinutes(minutes)).toBe(text);
+  });
+
+  it("puts the sign before a negative duration, which the cell then guards as a formula", () => {
+    expect(formatCsvMinutes(-90)).toBe("-01:30");
+    expect(csvCell(formatCsvMinutes(-90))).toBe(`"'-01:30"`);
+  });
+
+  it("formats the date as DD/MM/AAAA and leaves a value out of shape as it came", () => {
+    expect(formatCsvDate("2026-03-11")).toBe("11/03/2026");
+    expect(formatCsvDate("x")).toBe("x");
+    expect(formatCsvDate("2026-03-11T10:00:00.000Z")).toBe("2026-03-11T10:00:00.000Z");
+  });
+
+  it("formats the instant of the review as DD/MM/AAAA HH:mm in America/Sao_Paulo, crossing midnight", () => {
+    expect(formatCsvInstant(new Date("2026-03-12T13:00:00.000Z"))).toBe("12/03/2026 10:00");
+    expect(formatCsvInstant(new Date("2026-03-12T02:30:00.000Z"))).toBe("11/03/2026 23:30");
+  });
+
+  it("maps an entry and its member to the columns of the header, in order, in Portuguese", () => {
     const values = toHoursCsvValues(ENTRY, {
       id: PERSON_ID,
       name: "Ana Souza",
       department: { id: "01999a3e-1111-7000-8000-000000000001", name: "Tecnologia" },
     });
 
-    expect(HOURS_CSV_HEADER).toEqual([
-      "entry_id",
-      "date",
-      "person_id",
-      "member_name",
-      "department",
-      "category",
-      "activity",
-      "origin",
-      "status",
-      "declared_minutes",
-      "validated_minutes",
-      "review_note",
-      "reviewed_at",
-    ]);
     expect(values).toEqual([
-      ENTRY_ID,
-      "2026-03-11",
-      PERSON_ID,
       "Ana Souza",
       "Tecnologia",
-      "meeting",
+      "Reunião",
       "Reunião de planejamento",
-      "manual",
-      "adjusted",
-      240,
-      120,
+      "11/03/2026",
+      "04:00",
+      "02:00",
+      "Ajustado",
+      "Lançado pelo membro",
       "Duas horas.",
-      "2026-03-12T13:00:00.000Z",
+      "12/03/2026 10:00",
+      ENTRY_ID,
     ]);
     expect(values).toHaveLength(HOURS_CSV_HEADER.length);
     expect(values).not.toContain("Nota pessoal que não sai.");
+    expect(values).not.toContain(PERSON_ID);
   });
 
   it("leaves name and department empty when the member is not found or has no department, and nulls of a pending entry empty", () => {
@@ -119,23 +213,35 @@ describe("hours csv", () => {
     });
 
     expect(toHoursCsvValues(pending, null)).toEqual([
-      ENTRY_ID,
-      "2026-03-11",
-      PERSON_ID,
       null,
       null,
-      "meeting",
+      "Reunião",
       "Reunião de planejamento",
-      "manual",
-      "pending",
-      240,
+      "11/03/2026",
+      "04:00",
+      null,
+      "Pendente",
+      "Lançado pelo membro",
       null,
       null,
-      null,
+      ENTRY_ID,
     ]);
     expect(
-      toHoursCsvValues(pending, { id: PERSON_ID, name: "Carla", department: null }).slice(3, 5),
+      toHoursCsvValues(pending, { id: PERSON_ID, name: "Carla", department: null }).slice(0, 2),
     ).toEqual(["Carla", null]);
+  });
+
+  it("writes a code the labels do not know yet as it came, so the stream does not break", () => {
+    const unknown = Object.assign(new HourEntry(), {
+      ...ENTRY,
+      category: "mentoring",
+      status: "archived",
+      origin: "import",
+    });
+
+    const values = toHoursCsvValues(unknown, null);
+
+    expect([values[2], values[7], values[8]]).toEqual(["mentoring", "archived", "import"]);
   });
 
   it("names the file hours_<from>_<to>.csv, with start and end for open ends", () => {

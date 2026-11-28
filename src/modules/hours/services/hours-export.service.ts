@@ -34,8 +34,8 @@ interface KeysetCursor {
 
 /**
  * The export of hours (GUS-164), with hours.export and its scope: a director exports her current
- * department, coordination and the superadmin everyone. A CSV with one line per entry not removed
- * of the period (hours-csv.ts), in the order `date, id`.
+ * department, coordination and the superadmin everyone. A CSV in Portuguese (GUS-198) with one line
+ * per entry not removed of the period (hours-csv.ts), in the order `date, id`.
  */
 @Injectable()
 export class HoursExportService {
