@@ -118,7 +118,17 @@ interface MemberHours {
 }
 
 const CSV_HEADER =
-  '"entry_id";"date";"person_id";"member_name";"department";"category";"activity";"origin";"status";"declared_minutes";"validated_minutes";"review_note";"reviewed_at"';
+  '"Membro";"Departamento";"Categoria";"Atividade";"Data";"Horas lançadas";"Horas validadas";"Situação";"Origem";"Observação da revisão";"Revisado em";"ID do lançamento"';
+
+/** Where the cells the tests read are in a line of the file, in the order of CSV_HEADER. */
+const MEMBER_COLUMN = 0;
+const DEPARTMENT_COLUMN = 1;
+const CATEGORY_COLUMN = 2;
+const DECLARED_COLUMN = 5;
+const VALIDATED_COLUMN = 6;
+const STATUS_COLUMN = 7;
+const REVIEWED_AT_COLUMN = 10;
+const ENTRY_ID_COLUMN = 11;
 
 /** The lines of an exported file without the BOM and the last line end, each as its cells. */
 function csvRows(text: string): string[][] {
@@ -548,7 +558,7 @@ describe("hours views (e2e)", () => {
         .set("Cookie", actor.cookie);
     }
 
-    it("exports the entries of the period as CSV: BOM, header, one line per entry, text/csv and the file name", async () => {
+    it("exports the entries of the period as CSV in Portuguese: BOM, header, one line per entry, text/csv and the file name", async () => {
       const meeting = await logOwn(memberTech, {
         category: "meeting",
         declaredMinutes: 240,
@@ -569,36 +579,63 @@ describe("hours views (e2e)", () => {
       const rows = csvRows(res.text);
       expect(rows).toHaveLength(3);
       expect(rows[1]).toEqual([
-        planning.id,
-        "2026-03-10",
-        memberComms.id,
         "Clara Nunes",
         "Comunicação",
-        "planning",
+        "Planejamento",
         "Planejamento da aula de teclado e mouse",
-        "manual",
-        "pending",
-        "90",
+        "10/03/2026",
+        "01:30",
+        "",
+        "Pendente",
+        "Lançado pelo membro",
         "",
         "",
-        "",
+        planning.id,
       ]);
-      expect(rows[2].slice(0, 12)).toEqual([
-        meeting.id,
-        "2026-03-12",
-        memberTech.id,
+      expect(rows[2].slice(0, REVIEWED_AT_COLUMN)).toEqual([
         "Ana Souza",
         "Tecnologia",
-        "meeting",
+        "Reunião",
         "Planejamento da aula de teclado e mouse",
-        "manual",
-        "adjusted",
-        "240",
-        "120",
+        "12/03/2026",
+        "04:00",
+        "02:00",
+        "Ajustado",
+        "Lançado pelo membro",
         JUSTIFICATION,
       ]);
-      expect(rows[2][12]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(rows[2][REVIEWED_AT_COLUMN]).toMatch(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
+      expect(rows[2][ENTRY_ID_COLUMN]).toBe(meeting.id);
       expect(res.text).not.toContain("Nota pessoal.");
+    });
+
+    it("writes every status and category in Portuguese with hours as hh:mm, and no code of the API in the file (HOR-10)", async () => {
+      await logTheMonth();
+
+      const res = await exportOf(coordinator, MARCH).expect(200);
+
+      const rows = csvRows(res.text).slice(1);
+      expect(new Set(rows.map((row) => row[STATUS_COLUMN]))).toEqual(
+        new Set(["Pendente", "Aprovado", "Ajustado", "Rejeitado"]),
+      );
+      const cells = rows.map((row) => [
+        row[MEMBER_COLUMN],
+        row[CATEGORY_COLUMN],
+        row[DECLARED_COLUMN],
+        row[VALIDATED_COLUMN],
+        row[STATUS_COLUMN],
+      ]);
+      expect(cells.sort()).toEqual([
+        ["Ana Souza", "Planejamento", "01:00", "01:00", "Aprovado"],
+        ["Ana Souza", "Planejamento", "01:30", "", "Pendente"],
+        ["Ana Souza", "Reunião", "04:00", "02:00", "Ajustado"],
+        ["Bruno Lima", "Planejamento", "05:00", "00:00", "Rejeitado"],
+        ["Clara Nunes", "Planejamento", "02:30", "", "Pendente"],
+        ["Clara Nunes", "Planejamento", "02:30", "", "Pendente"],
+      ]);
+      expect(res.text).not.toMatch(
+        /"(pending|approved|adjusted|rejected|planning|meeting|manual|on_behalf|attendance)"/,
+      );
     });
 
     it("exports to a director only the entries of her own department", async () => {
@@ -609,10 +646,10 @@ describe("hours views (e2e)", () => {
 
       const res = await exportOf(directorTech).expect(200);
 
-      const ids = csvRows(res.text)
-        .slice(1)
-        .map((row) => row[0]);
+      const rows = csvRows(res.text).slice(1);
+      const ids = rows.map((row) => row[ENTRY_ID_COLUMN]);
       expect(ids.sort()).toEqual([ana.id, own.id].sort());
+      expect(rows.every((row) => row[DEPARTMENT_COLUMN] === "Tecnologia")).toBe(true);
       expect(res.headers["content-disposition"]).toBe('attachment; filename="hours_start_end.csv"');
 
       const empty = await exportOf(directorWithoutDepartment).expect(200);
@@ -644,13 +681,13 @@ describe("hours views (e2e)", () => {
 
       const rows = csvRows(res.text).slice(1);
       expect(rows).toHaveLength(503);
-      const ids = rows.map((row) => row[0]);
+      const ids = rows.map((row) => row[ENTRY_ID_COLUMN]);
       expect(new Set(ids).size).toBe(503);
       expect(ids[0]).toBe(earlier.id);
       expect(ids[502]).toBe(later.id);
       const sameDay = ids.slice(1, 502);
       expect(sameDay).toEqual([...sameDay].sort());
-      expect(rows.slice(1, 502).every((row) => row[3] === "Ana Souza")).toBe(true);
+      expect(rows.slice(1, 502).every((row) => row[MEMBER_COLUMN] === "Ana Souza")).toBe(true);
     });
 
     it("answers 400 VALIDATION_FAILED for format=xlsx and 400 INVALID_PERIOD as JSON, before any byte of CSV", async () => {
@@ -679,7 +716,7 @@ describe("hours views (e2e)", () => {
       expect(
         csvRows(res.text)
           .slice(1)
-          .map((row) => row[0]),
+          .map((row) => row[ENTRY_ID_COLUMN]),
       ).toEqual([kept.id]);
     });
 
