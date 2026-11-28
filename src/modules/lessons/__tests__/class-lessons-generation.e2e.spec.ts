@@ -1167,11 +1167,14 @@ describe("Generation of the lessons of a class (e2e)", () => {
 
     it("answers LESSONS_ALREADY_GENERATED before LESSONS_OUTSIDE_CLASS_PERIOD", async () => {
       await generateSeries();
-      // The series of a class that has already got its lessons would also fall outside: the first
-      // error is the one answered.
-      await classesService.update(classId, { endDate: "2026-04-24" }, director.id);
-
-      const res = await postGenerate(classId, director, generationBody()).expect(409);
+      // The second series would also fall outside the period: the first error is the one answered.
+      // The series starts after the class ends, because the period can no longer be shortened over
+      // the lessons the first series left (GUS-195).
+      const res = await postGenerate(
+        classId,
+        director,
+        generationBody({ firstDate: "2027-01-05" }),
+      ).expect(409);
 
       expect(res.body.error).toBe("LESSONS_ALREADY_GENERATED");
     });

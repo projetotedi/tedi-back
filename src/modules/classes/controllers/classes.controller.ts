@@ -83,7 +83,7 @@ export class ClassesController {
   @ApiConflictResponse({
     type: ApiErrorDto,
     description:
-      "CLASS_ARCHIVED | COURSE_CHANGE_NOT_ALLOWED | COURSE_ARCHIVED | CLASS_CODE_TAKEN | CAPACITY_BELOW_ENROLLED",
+      "CLASS_ARCHIVED | CLASS_HAS_LESSONS_OUTSIDE_PERIOD | COURSE_CHANGE_NOT_ALLOWED | COURSE_ARCHIVED | CLASS_CODE_TAKEN | CAPACITY_BELOW_ENROLLED",
   })
   updateClass(
     @Param("id", CLASS_ID) id: string,

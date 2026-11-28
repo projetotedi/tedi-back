@@ -2551,4 +2551,122 @@ describe("LessonsController (e2e)", () => {
       expect(cancelled).toHaveLength(1);
     });
   });
+
+  describe("PATCH /classes/:id (shortening period with lessons)", () => {
+    function patchClass(id: string, actor: Actor, payload: Record<string, unknown>) {
+      return request(app.getHttpServer())
+        .patch(`/classes/${id}`)
+        .set("Cookie", actor.cookie)
+        .send(payload);
+    }
+
+    async function storedClassPeriod(id: string): Promise<{ startDate: string; endDate: string }> {
+      const rows: Array<{ start_date: string; end_date: string }> = await dataSource.query(
+        `SELECT start_date::text AS start_date, end_date::text AS end_date FROM classes WHERE id = $1`,
+        [id],
+      );
+      return { startDate: rows[0].start_date, endDate: rows[0].end_date };
+    }
+
+    it("returns 409 CLASS_HAS_LESSONS_OUTSIDE_PERIOD with count 1 when shortening startDate leaves a non-cancelled lesson before it, and writes nothing", async () => {
+      await createLesson(body({ date: "2026-03-05" }));
+      await createLesson(body({ date: "2026-03-10" }));
+      const events = collectEvents();
+
+      const res = await patchClass(classId, director, { startDate: "2026-03-10" }).expect(409);
+
+      expect(res.body).toEqual({
+        statusCode: 409,
+        error: "CLASS_HAS_LESSONS_OUTSIDE_PERIOD",
+        message: "There is 1 lesson outside the new period.",
+        details: [{ field: "lessonsOutsidePeriod", message: "1" }],
+      });
+      expect(await storedClassPeriod(classId)).toEqual(CLASS_PERIOD);
+      expect(events).toHaveLength(0);
+    });
+
+    it("returns 409 CLASS_HAS_LESSONS_OUTSIDE_PERIOD with plural count when shortening endDate leaves confirmed and done lessons after it", async () => {
+      const inside = await createLesson(body({ date: "2026-05-20" }));
+      const confirmedAfter = await createLesson(body({ date: "2026-06-01" }));
+      const doneAfter = await createLesson(body({ date: "2026-06-15" }));
+      await patchLesson(inside.id, coordinator, { status: "confirmed" }).expect(200);
+      await patchLesson(confirmedAfter.id, coordinator, { status: "confirmed" }).expect(200);
+      await patchLesson(doneAfter.id, coordinator, { status: "done" }).expect(200);
+      const events = collectEvents();
+
+      const res = await patchClass(classId, coordinator, { endDate: "2026-05-20" }).expect(409);
+
+      expect(res.body).toEqual({
+        statusCode: 409,
+        error: "CLASS_HAS_LESSONS_OUTSIDE_PERIOD",
+        message: "There are 2 lessons outside the new period.",
+        details: [{ field: "lessonsOutsidePeriod", message: "2" }],
+      });
+      expect(await storedClassPeriod(classId)).toEqual(CLASS_PERIOD);
+      expect(events).toHaveLength(0);
+    });
+
+    it("allows shortening the period when the lessons outside it are cancelled", async () => {
+      const beforeCancelled = await createLesson(body({ date: "2026-03-05" }));
+      const afterCancelled = await createLesson(body({ date: "2026-06-20" }));
+      await createLesson(body({ date: "2026-04-14" }));
+      await cancelLesson(beforeCancelled.id, coordinator, { reason: "Feriado." }).expect(200);
+      await cancelLesson(afterCancelled.id, coordinator, { reason: "Sem sala." }).expect(200);
+
+      const res = await patchClass(classId, director, {
+        startDate: "2026-03-10",
+        endDate: "2026-06-01",
+      }).expect(200);
+
+      expect(res.body).toMatchObject({ startDate: "2026-03-10", endDate: "2026-06-01" });
+      expect(await storedClassPeriod(classId)).toEqual({
+        startDate: "2026-03-10",
+        endDate: "2026-06-01",
+      });
+    });
+
+    it("allows shortening when all non-cancelled lessons remain inside, and allows lengthening", async () => {
+      await createLesson(body({ date: "2026-03-10" }));
+      await createLesson(body({ date: "2026-05-20" }));
+
+      const shortened = await patchClass(classId, director, {
+        startDate: "2026-03-10",
+        endDate: "2026-05-20",
+      }).expect(200);
+      expect(shortened.body).toMatchObject({ startDate: "2026-03-10", endDate: "2026-05-20" });
+
+      const lengthened = await patchClass(classId, director, {
+        startDate: "2026-03-01",
+        endDate: "2026-07-10",
+      }).expect(200);
+      expect(lengthened.body).toMatchObject({ startDate: "2026-03-01", endDate: "2026-07-10" });
+    });
+
+    it("race: waits for an in-flight lesson write holding FOR SHARE on the class and refuses shortening if that lesson lands outside", async () => {
+      const lessonWrite = await holdRow("classes", classId, "FOR SHARE");
+      await lessonWrite.run(
+        `INSERT INTO lessons (id, class_id, title, date, start_time, end_time, status, created_by_id)
+         VALUES (gen_random_uuid(), $1, 'Aula concorrente', '2026-06-27', '14:00', '15:30', 'planned', $2)`,
+        [classId, director.id],
+      );
+
+      const pending = patchClass(classId, director, { endDate: "2026-06-20" }).then((res) => res);
+
+      try {
+        expect(await blockedStatement()).toMatch(/FROM "classes"/);
+      } finally {
+        await lessonWrite.release();
+      }
+
+      const res = await pending;
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        statusCode: 409,
+        error: "CLASS_HAS_LESSONS_OUTSIDE_PERIOD",
+        message: "There is 1 lesson outside the new period.",
+        details: [{ field: "lessonsOutsidePeriod", message: "1" }],
+      });
+      expect(await storedClassPeriod(classId)).toEqual(CLASS_PERIOD);
+    });
+  });
 });
