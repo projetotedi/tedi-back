@@ -532,4 +532,127 @@ describe("cancelling a lesson ends its assignments (e2e)", () => {
     expect((await cancelling).status).toBe(200);
     expect(await stored(application.id)).toMatchObject({ status: "expired" });
   });
+
+  // ---------------------------------------------------------------------------
+  // "Minhas aulas" after the cancellation (GUS-201): the card runs the same scenery of the cards
+  // above and then looks at the agenda of each member, which is where the member finds out that
+  // her lesson was cancelled (case CAN-06 of the tests of 2026-11-27).
+  // ---------------------------------------------------------------------------
+
+  describe("what each member sees in GET /me/assignments and GET /me/open-lessons (GUS-201)", () => {
+    function getMine(actor: Actor, query: Record<string, string> = {}) {
+      return request(app.getHttpServer())
+        .get("/me/assignments")
+        .query(query)
+        .set("Cookie", actor.cookie);
+    }
+
+    function getOpen(actor: Actor) {
+      return request(app.getHttpServer()).get("/me/open-lessons").set("Cookie", actor.cookie);
+    }
+
+    it("shows the member her assignment of the cancelled lesson as cancelled with lesson_cancelled in GET /me/assignments (GUS-201, CA1)", async () => {
+      const { teacher, pendingDirect, approved } = await staffTheLesson();
+      await cancelLesson().expect(200);
+
+      const cases = [
+        { who: ana, assignment: teacher, role: "teacher", source: "direct" },
+        { who: bruno, assignment: pendingDirect, role: "monitor", source: "direct" },
+        { who: diego, assignment: approved, role: "monitor", source: "application" },
+      ];
+      for (const { who, assignment, role, source } of cases) {
+        const res = await getMine(who).expect(200);
+
+        // The cancelled lesson is an item, with what its cancellation did to her assignment.
+        expect(res.body.items).toEqual([
+          {
+            id: assignment.id,
+            lesson: expect.objectContaining({ id: lessonId, status: "cancelled" }),
+            role,
+            status: "cancelled",
+            statusReason: "lesson_cancelled",
+            source,
+          },
+        ]);
+      }
+
+      // The same rule of period as for any lesson: a period that does not hold the 10th leaves it out.
+      const later = await getMine(ana, { from: "2026-03-11", to: "2026-03-20" }).expect(200);
+      expect(later.body.items).toEqual([]);
+    });
+
+    it("shows the pending application of the cancelled lesson as expired with lesson_cancelled (GUS-201, CA2)", async () => {
+      const { application, declined } = await staffTheLesson();
+      await cancelLesson().expect(200);
+
+      const forCarla = await getMine(carla).expect(200);
+      expect(forCarla.body.items).toEqual([
+        {
+          id: application.id,
+          lesson: expect.objectContaining({ id: lessonId, status: "cancelled" }),
+          role: "monitor",
+          status: "expired",
+          statusReason: "lesson_cancelled",
+          source: "application",
+        },
+      ]);
+
+      // Elisa was declined before the lesson was cancelled: a person decided that one, so the
+      // cancellation leaves it declined, with no reason.
+      const forElisa = await getMine(elisa).expect(200);
+      expect(forElisa.body.items).toEqual([
+        {
+          id: declined.id,
+          lesson: expect.objectContaining({ id: lessonId, status: "cancelled" }),
+          role: "monitor",
+          status: "declined",
+          statusReason: null,
+          source: "application",
+        },
+      ]);
+    });
+
+    it("keeps the cancelled lesson out of the totals and out of GET /me/open-lessons (GUS-201, CA3)", async () => {
+      await staffTheLesson();
+
+      // Before: Ana is the confirmed teacher, so the lesson counts for her and is not open to her.
+      // Elisa was declined, so she holds no place, and the lesson still misses a monitor.
+      const anaBefore = await getMine(ana).expect(200);
+      expect(anaBefore.body.totals).toEqual({
+        upcoming: 1,
+        confirmed: 1,
+        pending: 0,
+        openLessons: 0,
+      });
+      expect((await getOpen(elisa).expect(200)).body).toEqual([
+        expect.objectContaining({
+          lesson: expect.objectContaining({ id: lessonId }),
+          openRoles: ["monitor"],
+        }),
+      ]);
+      expect((await getMine(elisa).expect(200)).body.totals.openLessons).toBe(1);
+
+      await cancelLesson().expect(200);
+
+      // After: her item is still there, and no total counts it.
+      const anaAfter = await getMine(ana).expect(200);
+      expect(anaAfter.body.items).toHaveLength(1);
+      expect(anaAfter.body.totals).toEqual({
+        upcoming: 0,
+        confirmed: 0,
+        pending: 0,
+        openLessons: 0,
+      });
+      // A cancelled lesson has no open place: it is out of the list and out of the total.
+      expect((await getOpen(elisa).expect(200)).body).toEqual([]);
+      const elisaAfter = await getMine(elisa).expect(200);
+      expect(elisaAfter.body.items).toHaveLength(1);
+      expect(elisaAfter.body.totals).toEqual({
+        upcoming: 0,
+        confirmed: 0,
+        pending: 0,
+        openLessons: 0,
+      });
+    });
+  });
 });

@@ -1657,7 +1657,7 @@ describe("Applications (e2e)", () => {
       ]);
     });
 
-    it("leaves out lessons outside the period, cancelled lessons and lessons of archived classes, while keeping completed and cancelled classes in items", async () => {
+    it("leaves out lessons outside the period and lessons of archived classes, and lists the cancelled lesson as expired out of the totals (GUS-201)", async () => {
       const far = await createLesson({ date: "2026-04-20" });
       const cancelled = await createLesson({ date: "2026-03-17", expectedMonitors: 2 });
       const courseSec = await createCourse("Segurança Digital");
@@ -1685,18 +1685,35 @@ describe("Applications (e2e)", () => {
       await apply(ana, "monitor", ofCompletedClass);
       await apply(ana, "monitor", ofCancelledClass);
       await apply(ana, "monitor", lessonId);
-      await cancelLesson(cancelled);
+      // Through the route, as the coordination does: the cancellation expires her application with
+      // the reason (GUS-179). The helper `cancelLesson` of this file only writes the lesson, as it
+      // was before, and would leave the reason null.
+      await request(app.getHttpServer())
+        .patch(`/lessons/${cancelled}/cancel`)
+        .set("Cookie", director.cookie)
+        .send({ reason: "Feriado municipal." })
+        .expect(200);
       await classesService.archive(archivedClass, undefined, director.id);
       await classesService.update(completedClass, { status: ClassStatus.COMPLETED }, director.id);
       await classesService.update(cancelledClass, { status: ClassStatus.CANCELLED }, director.id);
 
       const body = (await getMine(ana).expect(200)).body as MyAssignmentsBody;
 
+      // The lesson of the 17th, cancelled, comes with the others and in the order of the agenda
+      // (GUS-201); the one of the archived class and the one of the 20th of April stay out.
       expect(body.items.map((item) => item.lesson.id)).toEqual([
         lessonId,
         ofCompletedClass,
         ofCancelledClass,
+        cancelled,
       ]);
+      expect(body.items.find((item) => item.lesson.id === cancelled)).toMatchObject({
+        status: "expired",
+        statusReason: "lesson_cancelled",
+        source: "application",
+        lesson: { status: "cancelled" },
+      });
+      // The cancelled lesson is in no total: the three pending ones are the lessons that will happen.
       expect(body.totals.pending).toBe(3);
       expect(body.totals.openLessons).toBe(0);
     });
