@@ -5029,6 +5029,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "corrections": {
+            "description": "The corrections of the attendance, the oldest first. Empty when it was never corrected (the corrections made before this history existed were not kept). The reason of each one is null unless the caller can correct attendance.",
+            "items": {
+              "$ref": "#/components/schemas/MemberAttendanceCorrectionResponseDto"
+            },
+            "type": "array"
+          },
           "lesson": {
             "$ref": "#/components/schemas/AttendanceLessonRefResponseDto"
           },
@@ -5045,7 +5052,8 @@
         "required": [
           "lesson",
           "status",
-          "confirmedAt"
+          "confirmedAt",
+          "corrections"
         ],
         "type": "object"
       },

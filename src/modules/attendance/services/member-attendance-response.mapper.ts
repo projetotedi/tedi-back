@@ -98,12 +98,16 @@ export function toMemberAttendanceResponse(
 }
 
 /**
- * An item of the history of a member: the lesson (what says which one it is and when), the status
- * and when it was signed. Nothing of the class, of who signed or of the hours.
+ * An item of the history of a member: the lesson (what says which one it is and when), the status,
+ * when it was signed and the corrections of the row, the oldest first. Nothing of the class, of who
+ * signed or of the hours. The reasons go out only when `canSeeReasons`.
  */
 export function toMemberAttendanceHistoryItem(
   row: MemberAttendance,
   lesson: LessonSummary,
+  corrections: readonly MemberAttendanceCorrection[],
+  peopleById: ReadonlyMap<string, PersonRefDto>,
+  visibility: ReasonVisibility,
 ): MemberAttendanceHistoryItemResponseDto {
   return {
     lesson: {
@@ -115,5 +119,8 @@ export function toMemberAttendanceHistoryItem(
     },
     status: row.status,
     confirmedAt: row.confirmedAt,
+    corrections: corrections.map((correction) =>
+      toMemberAttendanceCorrectionResponse(correction, peopleById, visibility),
+    ),
   };
 }
