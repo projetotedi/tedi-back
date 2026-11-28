@@ -113,6 +113,23 @@ function correctionId(index: number): string {
   return `01999a3e-7c1b-7000-8000-0000000c000${index}`;
 }
 
+/** A correction already recorded for `attendance`, from present to absent by the coordinator. */
+function correctionRow(
+  attendance: MemberAttendance,
+  values: Partial<MemberAttendanceCorrection> = {},
+): MemberAttendanceCorrection {
+  return Object.assign(new MemberAttendanceCorrection(), {
+    id: `01999a3e-7c1b-7000-8000-0000000c${attendance.id.slice(-4)}`,
+    memberAttendanceId: attendance.id,
+    fromStatus: PRESENT,
+    toStatus: ABSENT,
+    reason: "Marcado por engano: o monitor não veio.",
+    correctedById: COORDINATOR.id,
+    createdAt: NOW,
+    ...values,
+  });
+}
+
 async function httpFailure(promise: Promise<unknown>): Promise<HttpException> {
   try {
     await promise;
@@ -140,6 +157,7 @@ describe("MemberAttendanceService", () => {
     update: jest.fn(),
   };
   const attendanceRepository = { find: jest.fn() };
+  const correctionRepository = { find: jest.fn() };
   const dataSource = { transaction: jest.fn(), getRepository: jest.fn() };
   const eventEmitter = { emit: jest.fn() };
   const clock = { now: jest.fn() };
@@ -187,9 +205,11 @@ describe("MemberAttendanceService", () => {
       order.push("commit");
       return result;
     });
-    dataSource.getRepository.mockImplementation((target: unknown) =>
-      target === MemberAttendance ? attendanceRepository : undefined,
-    );
+    dataSource.getRepository.mockImplementation((target: unknown) => {
+      if (target === MemberAttendance) return attendanceRepository;
+      if (target === MemberAttendanceCorrection) return correctionRepository;
+      return undefined;
+    });
     lessons.getLessonSummary.mockImplementation(async (id: string, transaction?: unknown) => {
       order.push(transaction === undefined ? "read-lesson" : "lock-lesson");
       return id.toLowerCase() === LESSON.id ? LESSON : null;
@@ -234,6 +254,7 @@ describe("MemberAttendanceService", () => {
       return { hourEntryId: NEW_ENTRY, auditEvents: [hoursAudit("HOUR_ENTRY_CREATED")] };
     });
     attendanceRepository.find.mockResolvedValue([]);
+    correctionRepository.find.mockResolvedValue([]);
     people.findRefsByIds.mockImplementation(async (ids: string[]) =>
       [...new Set(ids)].map((id) => ({ id, name: `Person ${id.slice(-2)}` })),
     );
@@ -907,7 +928,7 @@ describe("MemberAttendanceService", () => {
   describe("listByLesson", () => {
     it("answers 404 LESSON_NOT_FOUND for an unknown lesson", async () => {
       const failure = await httpFailure(
-        service.listByLesson("01999a3e-7c1b-7000-8000-0000000000ff"),
+        service.listByLesson("01999a3e-7c1b-7000-8000-0000000000ff", COORDINATOR),
       );
 
       expect(failure.getStatus()).toBe(404);
@@ -920,7 +941,7 @@ describe("MemberAttendanceService", () => {
         signedRow(MONITOR, { confirmedById: TEACHER.id, hourEntryId: OLD_ENTRY }),
       ]);
 
-      const list = await service.listByLesson(LESSON.id.toUpperCase());
+      const list = await service.listByLesson(LESSON.id.toUpperCase(), COORDINATOR);
 
       expect(lessons.getLessonSummary).toHaveBeenCalledWith(LESSON.id.toUpperCase());
       expect(confirmedStaff.findConfirmedAssignments).toHaveBeenCalledWith(LESSON.id);
@@ -936,6 +957,7 @@ describe("MemberAttendanceService", () => {
           confirmedBy: null,
           confirmedAt: null,
           hourEntryId: null,
+          corrections: [],
         },
         {
           assignmentId: MONITOR_ASSIGNMENT.id,
@@ -945,8 +967,13 @@ describe("MemberAttendanceService", () => {
           confirmedBy: { id: TEACHER.id, name: `Person ${TEACHER.id.slice(-2)}` },
           confirmedAt: EARLIER,
           hourEntryId: OLD_ENTRY,
+          corrections: [],
         },
-        expect.objectContaining({ assignmentId: OTHER_MONITOR_ASSIGNMENT.id, status: null }),
+        expect.objectContaining({
+          assignmentId: OTHER_MONITOR_ASSIGNMENT.id,
+          status: null,
+          corrections: [],
+        }),
       ]);
     });
 
@@ -955,7 +982,7 @@ describe("MemberAttendanceService", () => {
         signedRow(MONITOR, { confirmedById: COORDINATOR.id }),
       ]);
 
-      await service.listByLesson(LESSON.id);
+      await service.listByLesson(LESSON.id, COORDINATOR);
       expect(people.findRefsByIds).toHaveBeenCalledTimes(1);
       expect(people.findRefsByIds).toHaveBeenCalledWith([
         ...STAFF.map((a) => a.personId),
@@ -964,9 +991,117 @@ describe("MemberAttendanceService", () => {
 
       jest.clearAllMocks();
       confirmedStaff.findConfirmedAssignments.mockResolvedValue([]);
-      expect(await service.listByLesson(LESSON.id)).toEqual([]);
+      expect(await service.listByLesson(LESSON.id, COORDINATOR)).toEqual([]);
       expect(attendanceRepository.find).not.toHaveBeenCalled();
+      expect(correctionRepository.find).not.toHaveBeenCalled();
       expect(people.findRefsByIds).not.toHaveBeenCalled();
+    });
+
+    it("reads the corrections of the lesson in one query, the oldest first, and every name (members, signers and correctors) in one findRefsByIds", async () => {
+      const monitorRow = signedRow(MONITOR, { status: ABSENT, hourEntryId: null });
+      const otherRow = signedRow(OTHER_MONITOR, { confirmedById: COORDINATOR.id });
+      attendanceRepository.find.mockResolvedValue([monitorRow, otherRow]);
+      const first = correctionRow(monitorRow, { reason: "Faltou.", correctedById: DIRECTOR.id });
+      const second = correctionRow(monitorRow, {
+        id: "01999a3e-7c1b-7000-8000-0000000c0002",
+        fromStatus: ABSENT,
+        toStatus: PRESENT,
+        reason: null,
+        correctedById: COORDINATOR.id,
+        createdAt: new Date("2026-03-11T13:00:00.000Z"),
+      });
+      const ofOther = correctionRow(otherRow, { correctedById: SUPERADMIN.id });
+      correctionRepository.find.mockResolvedValue([first, second, ofOther]);
+
+      const list = await service.listByLesson(LESSON.id, COORDINATOR);
+
+      expect(correctionRepository.find).toHaveBeenCalledTimes(1);
+      expect(correctionRepository.find).toHaveBeenCalledWith({
+        where: { memberAttendanceId: In([monitorRow.id, otherRow.id]) },
+        order: { createdAt: "ASC", id: "ASC" },
+      });
+      expect(people.findRefsByIds).toHaveBeenCalledTimes(1);
+      expect(people.findRefsByIds).toHaveBeenCalledWith([
+        ...STAFF.map((a) => a.personId),
+        TEACHER.id,
+        COORDINATOR.id,
+        DIRECTOR.id,
+        COORDINATOR.id,
+        SUPERADMIN.id,
+      ]);
+      expect(list[1].corrections).toEqual([
+        {
+          id: first.id,
+          fromStatus: PRESENT,
+          toStatus: ABSENT,
+          reason: "Faltou.",
+          correctedBy: { id: DIRECTOR.id, name: `Person ${DIRECTOR.id.slice(-2)}` },
+          correctedAt: NOW,
+        },
+        {
+          id: second.id,
+          fromStatus: ABSENT,
+          toStatus: PRESENT,
+          reason: null,
+          correctedBy: { id: COORDINATOR.id, name: `Person ${COORDINATOR.id.slice(-2)}` },
+          correctedAt: new Date("2026-03-11T13:00:00.000Z"),
+        },
+      ]);
+      expect(list[2].corrections.map((correction) => correction.id)).toEqual([ofOther.id]);
+      expect(list[0].corrections).toEqual([]);
+    });
+
+    it("reads no corrections for a lesson whose attendance is not signed yet", async () => {
+      await service.listByLesson(LESSON.id, COORDINATOR);
+
+      expect(attendanceRepository.find).toHaveBeenCalledTimes(1);
+      expect(correctionRepository.find).not.toHaveBeenCalled();
+    });
+
+    it("shows the reason to a director, coordination and the superadmin and null to a member, and keeps a null reason null", async () => {
+      const monitorRow = signedRow(MONITOR, { status: ABSENT, hourEntryId: null });
+      attendanceRepository.find.mockResolvedValue([monitorRow]);
+      const reason = "Consulta médica: não pôde comparecer.";
+      correctionRepository.find.mockResolvedValue([
+        correctionRow(monitorRow, { reason }),
+        correctionRow(monitorRow, {
+          id: "01999a3e-7c1b-7000-8000-0000000c0002",
+          fromStatus: ABSENT,
+          toStatus: PRESENT,
+          reason: null,
+        }),
+      ]);
+
+      for (const actor of [DIRECTOR, COORDINATOR, SUPERADMIN]) {
+        const list = await service.listByLesson(LESSON.id, actor);
+        expect(list[1].corrections.map((correction) => correction.reason)).toEqual([reason, null]);
+      }
+      // The teacher of the lesson and the member herself are members: they read the rest, not the reason.
+      for (const actor of [TEACHER, MONITOR]) {
+        const list = await service.listByLesson(LESSON.id, actor);
+        expect(list[1].corrections.map((correction) => correction.reason)).toEqual([null, null]);
+        expect(list[1].corrections.map((correction) => correction.toStatus)).toEqual([
+          ABSENT,
+          PRESENT,
+        ]);
+      }
+    });
+  });
+
+  describe("the answer of confirm", () => {
+    it("shows the reason of the corrections to whoever can correct and null to the teacher member, who signs but does not correct", async () => {
+      const monitorRow = signedRow(MONITOR, { status: ABSENT, hourEntryId: null });
+      attendanceRepository.find.mockResolvedValue([monitorRow]);
+      const reason = "Consulta médica: não pôde comparecer.";
+      correctionRepository.find.mockResolvedValue([correctionRow(monitorRow, { reason })]);
+      const body = { entries: [entry(OTHER_MONITOR_ASSIGNMENT, ABSENT)] };
+
+      const asCoordinator = await service.confirm(LESSON.id, body, COORDINATOR);
+      const asTeacher = await service.confirm(LESSON.id, body, TEACHER);
+
+      expect(asCoordinator[1].corrections.map((correction) => correction.reason)).toEqual([reason]);
+      expect(asTeacher[1].corrections.map((correction) => correction.reason)).toEqual([null]);
+      expect(asTeacher[1].corrections).toHaveLength(1);
     });
   });
 });

@@ -36,7 +36,12 @@ import {
   lessonInFuture,
   lessonNotFound,
 } from "./attendance-errors";
-import { toMemberAttendanceResponse } from "./member-attendance-response.mapper";
+import {
+  correctionsByAttendanceOf,
+  ReasonVisibility,
+  reasonVisibilityOf,
+  toMemberAttendanceResponse,
+} from "./member-attendance-response.mapper";
 
 const ATTENDANCE_TARGET_TYPE = "member_attendance";
 
@@ -265,15 +270,20 @@ export class MemberAttendanceService {
 
   /**
    * `GET /lessons/:id/attendance/members`: the confirmed assignments of the lesson, the teacher
-   * first, each with the attendance of its member, who signed it and the hour entry. 404
-   * LESSON_NOT_FOUND for an id that is not a lesson; a cancelled lesson is read the same way. A
-   * plain read: no transaction, no lock and no event.
+   * first, each with the attendance of its member, who signed it, the hour entry and the corrections
+   * of the attendance. The reason of a correction is shown only to whoever can correct attendance
+   * (`attendance.correct` in any scope), null to the others (GUS-180). 404 LESSON_NOT_FOUND for an id
+   * that is not a lesson; a cancelled lesson is read the same way. A plain read: no transaction, no
+   * lock and no event.
    */
-  async listByLesson(requestedLessonId: string): Promise<MemberAttendanceResponseDto[]> {
+  async listByLesson(
+    requestedLessonId: string,
+    actor: AuthUser,
+  ): Promise<MemberAttendanceResponseDto[]> {
     const lesson = await this.lessons.getLessonSummary(requestedLessonId);
     if (lesson === null) throw lessonNotFound();
 
-    return this.readLessonAttendance(lesson.id);
+    return this.readLessonAttendance(lesson.id, reasonVisibilityOf(this.policy, actor));
   }
 
   /**
@@ -362,7 +372,7 @@ export class MemberAttendanceService {
     for (const auditEvent of outcome.auditEvents) {
       this.eventEmitter.emit(AUDITABLE_ACTION_EVENT, auditEvent);
     }
-    return this.readLessonAttendance(outcome.lessonId);
+    return this.readLessonAttendance(outcome.lessonId, reasonVisibilityOf(this.policy, actor));
   }
 
   /**
@@ -605,13 +615,18 @@ export class MemberAttendanceService {
   }
 
   /**
-   * The list of a lesson in four queries however many people it has: the confirmed assignments,
-   * their attendance (one `IN`) and every name in ONE call to `PeopleService.findRefsByIds` (the
-   * members and who signed). A lesson without confirmed staff answers [] without reading the
-   * attendance. The attendance is matched by the person, not by the assignment: a member assigned
-   * again keeps the attendance she had.
+   * The list of a lesson with one query per kind of data however many people it has: the confirmed
+   * assignments, their attendance (one `IN`), the corrections of that attendance (one `IN`, the
+   * oldest first) and every name in ONE call to `PeopleService.findRefsByIds` (the members, who
+   * signed and who corrected). A lesson without confirmed staff answers [] without reading the
+   * attendance, and one without signed attendance reads no corrections. The attendance is matched by
+   * the person, not by the assignment: a member assigned again keeps the attendance she had, and its
+   * corrections.
    */
-  private async readLessonAttendance(lessonId: string): Promise<MemberAttendanceResponseDto[]> {
+  private async readLessonAttendance(
+    lessonId: string,
+    visibility: ReasonVisibility,
+  ): Promise<MemberAttendanceResponseDto[]> {
     const staff = await this.confirmedStaff.findConfirmedAssignments(lessonId);
     if (staff.length === 0) return [];
 
@@ -620,19 +635,35 @@ export class MemberAttendanceService {
       .getRepository(MemberAttendance)
       .find({ where: { lessonId, personId: In(personIds) } });
     const rowsByPerson = new Map(rows.map((row) => [row.personId, row]));
+    const corrections = await this.findCorrections(rows.map((row) => row.id));
+    const correctionsByRow = correctionsByAttendanceOf(corrections);
 
     const people = await this.people.findRefsByIds([
       ...personIds,
       ...rows.map((row) => row.confirmedById),
+      ...corrections.map((correction) => correction.correctedById),
     ]);
     const peopleById = new Map(people.map((person) => [person.id, person]));
 
-    return staff.map((assignment) =>
-      toMemberAttendanceResponse(
+    return staff.map((assignment) => {
+      const row = rowsByPerson.get(assignment.personId) ?? null;
+      return toMemberAttendanceResponse(
         assignment,
-        rowsByPerson.get(assignment.personId) ?? null,
+        row,
+        row === null ? [] : (correctionsByRow.get(row.id) ?? []),
         peopleById,
-      ),
-    );
+        visibility,
+      );
+    });
+  }
+
+  /** The corrections of the attendance rows, the oldest first, in ONE query; no row, no query. */
+  private async findCorrections(rowIds: readonly string[]): Promise<MemberAttendanceCorrection[]> {
+    if (rowIds.length === 0) return [];
+
+    return this.dataSource.getRepository(MemberAttendanceCorrection).find({
+      where: { memberAttendanceId: In([...rowIds]) },
+      order: { createdAt: "ASC", id: "ASC" },
+    });
   }
 }
