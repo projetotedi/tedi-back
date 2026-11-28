@@ -4,7 +4,7 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { TypeOrmModule } from "@nestjs/typeorm";
 import { config } from "dotenv";
 import { join } from "node:path";
-import { DataSource } from "typeorm";
+import { DataSource, EntityTarget, ObjectLiteral } from "typeorm";
 import { CatalogModule } from "@modules/catalog/catalog.module";
 import { CourseCategory, CoursesService } from "@modules/catalog/services/courses.service";
 import { ClassesModule } from "@modules/classes/classes.module";
@@ -13,6 +13,8 @@ import { LessonsModule } from "@modules/lessons/lessons.module";
 import { LessonsService } from "@modules/lessons/services/lessons.service";
 import { PeopleModule } from "@modules/people/people.module";
 import { PeopleService } from "@modules/people/services/people.service";
+import { MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH } from "../dto/attendance-limits";
+import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import {
@@ -39,14 +41,16 @@ const UNKNOWN_ID = "01999a3e-0000-7000-8000-000000000000";
 
 /**
  * Every entity: the foreign keys of MemberAttendance point to "lesson_assignments", "lessons",
- * "people" and "hour_entries" by table name, and that only resolves when those entities are loaded.
+ * "people" and "hour_entries" by table name (and the ones of MemberAttendanceCorrection to "people"),
+ * and that only resolves when those entities are loaded.
  */
 const ALL_ENTITIES = [join(__dirname, "..", "..", "..", "**", "*.entity.{ts,js}")];
 
-/** Postgres udt_name for each TypeORM column type used by the entity. */
+/** Postgres udt_name for each TypeORM column type used by the entities. */
 const UDT_NAME: Record<string, string> = {
   uuid: "uuid",
   timestamptz: "timestamptz",
+  varchar: "varchar",
 };
 
 interface ColumnShape {
@@ -65,6 +69,13 @@ interface ForeignKeyShape {
   update_rule: string | undefined;
 }
 
+interface IndexShape {
+  name: string | undefined;
+  unique: boolean;
+  where: string | undefined;
+  columns: string[];
+}
+
 /** A confirmed teacher assignment of a lesson, its member, who signs and an hour entry of hers. */
 interface Scenery {
   memberId: string;
@@ -75,7 +86,7 @@ interface Scenery {
   hourEntryId: string;
 }
 
-function byName(a: ColumnShape, b: ColumnShape): number {
+function byName(a: { name: string }, b: { name: string }): number {
   return a.name.localeCompare(b.name);
 }
 
@@ -119,17 +130,18 @@ describe("member attendance repository (e2e)", () => {
 
   beforeEach(async () => {
     await dataSource.query(
-      `TRUNCATE TABLE member_attendance, hour_entry_events, hour_entries, lesson_assignments,
-                      lessons, classes, editions, course_lesson_plans, lesson_plan_contents,
-                      lesson_plans, course_prerequisites, courses, people
+      `TRUNCATE TABLE member_attendance_corrections, member_attendance, hour_entry_events,
+                      hour_entries, lesson_assignments, lessons, classes, editions,
+                      course_lesson_plans, lesson_plan_contents, lesson_plans, course_prerequisites,
+                      courses, people
        RESTART IDENTITY CASCADE`,
     );
   });
 
   /** What the entity declares. TypeORM keeps `length` as "" when unset. */
-  function declaredColumns(): ColumnShape[] {
+  function declaredColumns(entity: EntityTarget<ObjectLiteral>): ColumnShape[] {
     return dataSource
-      .getMetadata(MemberAttendance)
+      .getMetadata(entity)
       .columns.map((column) => ({
         name: column.databaseName,
         type: column.type === "enum" ? (column.enumName ?? "") : UDT_NAME[String(column.type)],
@@ -140,7 +152,7 @@ describe("member attendance repository (e2e)", () => {
   }
 
   /** What the migration created. is_nullable is YES or NO and the length may be null. */
-  async function actualColumns(): Promise<ColumnShape[]> {
+  async function actualColumns(table: string): Promise<ColumnShape[]> {
     const rows: Array<{
       column_name: string;
       udt_name: string;
@@ -149,7 +161,8 @@ describe("member attendance repository (e2e)", () => {
     }> = await dataSource.query(
       `SELECT column_name, udt_name, character_maximum_length, is_nullable
          FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = 'member_attendance'`,
+        WHERE table_schema = 'public' AND table_name = $1`,
+      [table],
     );
     return rows
       .map((row) => ({
@@ -161,7 +174,7 @@ describe("member attendance repository (e2e)", () => {
       .sort(byName);
   }
 
-  async function actualForeignKeys(): Promise<ForeignKeyShape[]> {
+  async function actualForeignKeys(table: string): Promise<ForeignKeyShape[]> {
     return dataSource.query(
       `SELECT tc.constraint_name, kcu.column_name, ccu.table_name AS referenced_table,
               ccu.column_name AS referenced_column, rc.delete_rule, rc.update_rule
@@ -173,14 +186,15 @@ describe("member attendance repository (e2e)", () => {
          JOIN information_schema.referential_constraints rc
            ON rc.constraint_name = tc.constraint_name AND rc.constraint_schema = tc.table_schema
         WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'
-          AND tc.table_name = 'member_attendance'
+          AND tc.table_name = $1
         ORDER BY tc.constraint_name`,
+      [table],
     );
   }
 
-  function declaredForeignKeys(): ForeignKeyShape[] {
+  function declaredForeignKeys(entity: EntityTarget<ObjectLiteral>): ForeignKeyShape[] {
     return dataSource
-      .getMetadata(MemberAttendance)
+      .getMetadata(entity)
       .foreignKeys.map((foreignKey) => ({
         constraint_name: foreignKey.name,
         column_name: foreignKey.columnNames[0],
@@ -192,13 +206,54 @@ describe("member attendance repository (e2e)", () => {
       .sort((a, b) => a.constraint_name.localeCompare(b.constraint_name));
   }
 
-  async function indexDefinition(name: string): Promise<string[]> {
+  /** Sorted by name: class decorators apply bottom up, so the metadata is not in code order. */
+  function declaredIndexes(entity: EntityTarget<ObjectLiteral>): IndexShape[] {
+    return dataSource
+      .getMetadata(entity)
+      .indices.map((index) => ({
+        name: index.name,
+        unique: index.isUnique,
+        where: index.where,
+        columns: index.columns.map((column) => column.databaseName),
+      }))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }
+
+  async function indexDefinition(table: string, name: string): Promise<string[]> {
     const rows: Array<{ indexdef: string }> = await dataSource.query(
       `SELECT indexdef FROM pg_indexes
-        WHERE schemaname = 'public' AND tablename = 'member_attendance' AND indexname = $1`,
-      [name],
+        WHERE schemaname = 'public' AND tablename = $1 AND indexname = $2`,
+      [table, name],
     );
     return rows.map((row) => row.indexdef);
+  }
+
+  function declaredChecks(entity: EntityTarget<ObjectLiteral>) {
+    return dataSource
+      .getMetadata(entity)
+      .checks.map((check) => ({ name: check.name, expression: check.expression }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async function actualChecks(table: string): Promise<Record<string, string>> {
+    const rows: Array<{ conname: string; definition: string }> = await dataSource.query(
+      `SELECT conname, pg_get_constraintdef(oid) AS definition
+         FROM pg_constraint
+        WHERE conrelid = $1::regclass AND contype = 'c'
+        ORDER BY conname`,
+      [table],
+    );
+    return Object.fromEntries(rows.map((row) => [row.conname, row.definition]));
+  }
+
+  async function triggersOf(table: string): Promise<string[]> {
+    const rows: Array<{ tgname: string }> = await dataSource.query(
+      `SELECT tgname FROM pg_trigger
+        WHERE tgrelid = $1::regclass AND NOT tgisinternal
+        ORDER BY tgname`,
+      [table],
+    );
+    return rows.map((row) => row.tgname);
   }
 
   /**
@@ -285,9 +340,37 @@ describe("member attendance repository (e2e)", () => {
     );
   }
 
+  /**
+   * A correction of `attendance` from present to absent, with a reason and signed by the
+   * coordinator, unless `overrides` says otherwise.
+   */
+  function createCorrection(
+    scenery: Scenery,
+    attendance: MemberAttendance,
+    overrides: Partial<MemberAttendanceCorrection> = {},
+  ): Promise<MemberAttendanceCorrection> {
+    const repository = dataSource.getRepository(MemberAttendanceCorrection);
+    return repository.save(
+      repository.create({
+        memberAttendanceId: attendance.id,
+        fromStatus: MemberAttendanceStatus.PRESENT,
+        toStatus: MemberAttendanceStatus.ABSENT,
+        reason: "Marcado por engano: o monitor não veio.",
+        correctedById: scenery.coordinatorId,
+        ...overrides,
+      }),
+    );
+  }
+
   describe("schema vs entity", () => {
     it("matches the entity metadata column by column (name, type, length, nullability)", async () => {
-      expect(await actualColumns()).toEqual(declaredColumns());
+      expect(await actualColumns("member_attendance")).toEqual(declaredColumns(MemberAttendance));
+    });
+
+    it("matches the entity metadata of member_attendance_corrections column by column (name, type, length, nullability)", async () => {
+      expect(await actualColumns("member_attendance_corrections")).toEqual(
+        declaredColumns(MemberAttendanceCorrection),
+      );
     });
 
     it("has the enum type member_attendance_status_enum with the values of MemberAttendanceStatus, in order", async () => {
@@ -301,7 +384,7 @@ describe("member attendance repository (e2e)", () => {
     });
 
     it("has the five named foreign keys of member_attendance to lesson_assignments, lessons, people and hour_entries", async () => {
-      const declared = declaredForeignKeys();
+      const declared = declaredForeignKeys(MemberAttendance);
 
       expect(declared.map((foreignKey) => foreignKey.constraint_name)).toEqual([
         "fk_member_attendance_assignment_id",
@@ -317,7 +400,21 @@ describe("member attendance repository (e2e)", () => {
         "lessons",
         "people",
       ]);
-      expect(await actualForeignKeys()).toEqual(declared);
+      expect(await actualForeignKeys("member_attendance")).toEqual(declared);
+    });
+
+    it("has the two named foreign keys of member_attendance_corrections to member_attendance and people", async () => {
+      const declared = declaredForeignKeys(MemberAttendanceCorrection);
+
+      expect(declared.map((foreignKey) => foreignKey.constraint_name)).toEqual([
+        "fk_member_attendance_corrections_corrected_by_id",
+        "fk_member_attendance_corrections_member_attendance_id",
+      ]);
+      expect(declared.map((foreignKey) => foreignKey.referenced_table)).toEqual([
+        "people",
+        "member_attendance",
+      ]);
+      expect(await actualForeignKeys("member_attendance_corrections")).toEqual(declared);
     });
 
     it("has uq_member_attendance_lesson_id_person_id with its predicate and idx_member_attendance_person_id, declared by the entity and created by the migration", async () => {
@@ -348,13 +445,37 @@ describe("member attendance repository (e2e)", () => {
       ]);
 
       // What the migration created, as Postgres normalizes it (pg_indexes.indexdef).
-      expect(await indexDefinition("uq_member_attendance_lesson_id_person_id")).toEqual([
+      expect(
+        await indexDefinition("member_attendance", "uq_member_attendance_lesson_id_person_id"),
+      ).toEqual([
         "CREATE UNIQUE INDEX uq_member_attendance_lesson_id_person_id ON public.member_attendance USING btree (lesson_id, person_id) WHERE (deleted_at IS NULL)",
       ]);
-      const byPerson = await indexDefinition("idx_member_attendance_person_id");
+      const byPerson = await indexDefinition(
+        "member_attendance",
+        "idx_member_attendance_person_id",
+      );
       expect(byPerson).toHaveLength(1);
       expect(byPerson[0]).not.toContain("UNIQUE");
       expect(byPerson[0]).toMatch(/\(person_id\)/);
+    });
+
+    it("has idx_member_attendance_corrections_member_attendance_id, declared by the entity and created by the migration", async () => {
+      expect(declaredIndexes(MemberAttendanceCorrection)).toEqual([
+        {
+          name: "idx_member_attendance_corrections_member_attendance_id",
+          unique: false,
+          where: undefined,
+          columns: ["member_attendance_id"],
+        },
+      ]);
+
+      const byAttendance = await indexDefinition(
+        "member_attendance_corrections",
+        "idx_member_attendance_corrections_member_attendance_id",
+      );
+      expect(byAttendance).toHaveLength(1);
+      expect(byAttendance[0]).not.toContain("UNIQUE");
+      expect(byAttendance[0]).toMatch(/\(member_attendance_id\)/);
     });
 
     it("has ck_member_attendance_hour_entry declared by the entity and created by the migration", async () => {
@@ -377,6 +498,48 @@ describe("member attendance repository (e2e)", () => {
       expect(rows.map((row) => row.conname)).toEqual(["ck_member_attendance_hour_entry"]);
       expect(rows[0].definition).toMatch(/'present'/);
       expect(rows[0].definition).toMatch(/hour_entry_id IS NOT NULL/);
+    });
+
+    it("has the two CHECKs of member_attendance_corrections declared by the entity and created by the migration", async () => {
+      expect(declaredChecks(MemberAttendanceCorrection)).toEqual([
+        {
+          name: "ck_member_attendance_corrections_reason",
+          expression: `"reason" IS NULL OR length(btrim("reason")) > 0`,
+        },
+        {
+          name: "ck_member_attendance_corrections_status_changed",
+          expression: `"from_status" <> "to_status"`,
+        },
+      ]);
+
+      const checks = await actualChecks("member_attendance_corrections");
+      expect(Object.keys(checks)).toEqual([
+        "ck_member_attendance_corrections_reason",
+        "ck_member_attendance_corrections_status_changed",
+      ]);
+      expect(checks.ck_member_attendance_corrections_reason).toMatch(/reason IS NULL/);
+      expect(checks.ck_member_attendance_corrections_reason).toMatch(/length\(btrim\(/);
+      expect(checks.ck_member_attendance_corrections_status_changed).toMatch(
+        /from_status <> to_status/,
+      );
+    });
+
+    it("has the append-only trigger on member_attendance_corrections and none on member_attendance", async () => {
+      expect(await triggersOf("member_attendance_corrections")).toEqual([
+        "trg_member_attendance_corrections_append_only",
+      ]);
+      expect(await triggersOf("member_attendance")).toEqual([]);
+    });
+
+    it("keeps MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH equal to the length of the column", async () => {
+      const rows: Array<{ length: number }> = await dataSource.query(
+        `SELECT character_maximum_length AS length
+           FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'member_attendance_corrections'
+            AND column_name = 'reason'`,
+      );
+
+      expect(rows).toEqual([{ length: MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH }]);
     });
   });
 
@@ -429,6 +592,73 @@ describe("member attendance repository (e2e)", () => {
         });
       }
     });
+
+    it("rejects a correction to the same status and a blank reason with 23514, and accepts a null reason", async () => {
+      const scenery = await setUp();
+      const attendance = await createAttendance(scenery);
+
+      await expect(
+        createCorrection(scenery, attendance, { toStatus: MemberAttendanceStatus.PRESENT }),
+      ).rejects.toMatchObject({
+        code: "23514",
+        constraint: "ck_member_attendance_corrections_status_changed",
+      });
+      for (const reason of ["", "   "]) {
+        await expect(createCorrection(scenery, attendance, { reason })).rejects.toMatchObject({
+          code: "23514",
+          constraint: "ck_member_attendance_corrections_reason",
+        });
+      }
+
+      await createCorrection(scenery, attendance, { reason: null });
+      await createCorrection(scenery, attendance);
+    });
+
+    it("rejects UPDATE and DELETE on member_attendance_corrections with 23001", async () => {
+      const scenery = await setUp();
+      const correction = await createCorrection(scenery, await createAttendance(scenery));
+
+      await expect(
+        dataSource.query(
+          `UPDATE member_attendance_corrections SET reason = 'editado' WHERE id = $1`,
+          [correction.id],
+        ),
+      ).rejects.toMatchObject({ code: "23001" });
+      await expect(
+        dataSource.query(`DELETE FROM member_attendance_corrections WHERE id = $1`, [
+          correction.id,
+        ]),
+      ).rejects.toMatchObject({ code: "23001" });
+      await expect(
+        dataSource.getRepository(MemberAttendanceCorrection).softDelete({ id: correction.id }),
+      ).rejects.toMatchObject({ code: "23001" });
+
+      const rows: Array<{ reason: string; deleted_at: Date | null }> = await dataSource.query(
+        `SELECT reason, deleted_at FROM member_attendance_corrections WHERE id = $1`,
+        [correction.id],
+      );
+      expect(rows).toEqual([
+        { reason: "Marcado por engano: o monitor não veio.", deleted_at: null },
+      ]);
+    });
+
+    it("rejects an unknown attendance and an unknown corrector with 23503 on their named foreign keys", async () => {
+      const scenery = await setUp();
+      const attendance = await createAttendance(scenery);
+
+      await expect(
+        createCorrection(scenery, attendance, { correctedById: UNKNOWN_ID }),
+      ).rejects.toMatchObject({
+        code: "23503",
+        constraint: "fk_member_attendance_corrections_corrected_by_id",
+      });
+      await expect(
+        createCorrection(scenery, Object.assign(new MemberAttendance(), { id: UNKNOWN_ID })),
+      ).rejects.toMatchObject({
+        code: "23503",
+        constraint: "fk_member_attendance_corrections_member_attendance_id",
+      });
+    });
   });
 
   describe("round trip", () => {
@@ -460,6 +690,44 @@ describe("member attendance repository (e2e)", () => {
       expect(loaded.id).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
       );
+    });
+
+    it("round-trips a correction with a reason and one without, with the instant given by the caller", async () => {
+      const scenery = await setUp();
+      const now = new Date("2026-03-10T19:05:00.000Z");
+      const attendance = await createAttendance(scenery);
+      const repository = dataSource.getRepository(MemberAttendanceCorrection);
+
+      const withReason = await createCorrection(scenery, attendance, {
+        createdAt: now,
+        updatedAt: now,
+      });
+      const loaded = await repository.findOneByOrFail({ id: withReason.id });
+      expect(loaded).toMatchObject({
+        memberAttendanceId: attendance.id,
+        fromStatus: MemberAttendanceStatus.PRESENT,
+        toStatus: MemberAttendanceStatus.ABSENT,
+        reason: "Marcado por engano: o monitor não veio.",
+        correctedById: scenery.coordinatorId,
+        deletedAt: null,
+      });
+      expect(loaded.createdAt).toEqual(now);
+      expect(loaded.updatedAt).toEqual(now);
+      expect(loaded.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      );
+
+      const withoutReason = await createCorrection(scenery, attendance, {
+        fromStatus: MemberAttendanceStatus.ABSENT,
+        toStatus: MemberAttendanceStatus.PRESENT,
+        reason: null,
+      });
+      expect(await repository.findOneByOrFail({ id: withoutReason.id })).toMatchObject({
+        memberAttendanceId: attendance.id,
+        fromStatus: MemberAttendanceStatus.ABSENT,
+        toStatus: MemberAttendanceStatus.PRESENT,
+        reason: null,
+      });
     });
   });
 });

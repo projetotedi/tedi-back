@@ -15,3 +15,9 @@ export const ABSENCE_JUSTIFICATION_NOTE_MAX_LENGTH = 500;
 
 /** The longest reason of a correction of an attendance: the length of `attendance_corrections.reason`. */
 export const ATTENDANCE_CORRECTION_REASON_MAX_LENGTH = 500;
+
+/**
+ * The longest reason of a correction of the attendance of a member: the length of
+ * `member_attendance_corrections.reason`.
+ */
+export const MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH = 500;

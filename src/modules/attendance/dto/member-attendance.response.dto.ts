@@ -5,6 +5,7 @@ import {
   MEMBER_ATTENDANCE_STATUS_DESCRIPTION,
   MemberAttendanceStatus,
 } from "../enums/member-attendance-status.enum";
+import { MemberAttendanceCorrectionResponseDto } from "./member-attendance-correction.response.dto";
 
 /**
  * One confirmed assignment of a lesson with the attendance of its member: the item of
@@ -12,7 +13,7 @@ import {
  */
 @ApiSchema({
   description:
-    "A confirmed assignment of the lesson, the teacher first, with the attendance of its member. status, confirmedBy, confirmedAt and hourEntryId are null while the attendance is not signed.",
+    "A confirmed assignment of the lesson, the teacher first, with the attendance of its member and the corrections of it. status, confirmedBy, confirmedAt and hourEntryId are null while the attendance is not signed.",
 })
 export class MemberAttendanceResponseDto {
   @ApiProperty({
@@ -73,4 +74,12 @@ export class MemberAttendanceResponseDto {
       "The hour entry the presence generated; its history is GET /hour-entries/:id/history (a reversed one stays there). Null for an absence and while it is not signed.",
   })
   hourEntryId!: string | null;
+
+  @ApiProperty({
+    type: () => MemberAttendanceCorrectionResponseDto,
+    isArray: true,
+    description:
+      "The corrections of the attendance, the oldest first. Empty while it is not signed or was never corrected (the corrections made before this history existed were not kept). The reason of each one is null unless the caller can correct attendance.",
+  })
+  corrections!: MemberAttendanceCorrectionResponseDto[];
 }

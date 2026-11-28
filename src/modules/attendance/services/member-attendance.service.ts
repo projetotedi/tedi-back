@@ -25,6 +25,7 @@ import { Permission } from "@shared/permissions/permission.enum";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { ConfirmMemberAttendanceDto } from "../dto/confirm-member-attendance.dto";
 import { MemberAttendanceResponseDto } from "../dto/member-attendance.response.dto";
+import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import {
@@ -35,19 +36,29 @@ import {
   lessonInFuture,
   lessonNotFound,
 } from "./attendance-errors";
-import { toMemberAttendanceResponse } from "./member-attendance-response.mapper";
+import {
+  correctionsByAttendanceOf,
+  ReasonVisibility,
+  reasonVisibilityOf,
+  toMemberAttendanceResponse,
+} from "./member-attendance-response.mapper";
 
 const ATTENDANCE_TARGET_TYPE = "member_attendance";
 
-/** An entry of the body, with the id in lower case: the pipe of the DTO accepts upper case. */
+/**
+ * An entry of the body, with the id in lower case: the pipe of the DTO accepts upper case. `reason`
+ * is why it is corrected, already trimmed by the DTO: null when the entry has none.
+ */
 interface RequestedEntry {
   assignmentId: string;
   status: MemberAttendanceStatus;
+  reason: string | null;
 }
 
 /** An entry of the body resolved to the confirmed assignment it names. */
 interface ResolvedEntry {
   status: MemberAttendanceStatus;
+  reason: string | null;
   assignment: ConfirmedAssignment;
 }
 
@@ -113,7 +124,7 @@ function resolveEntries(
     if (assignment === undefined) {
       notConfirmed.push(fieldOf(index));
     } else {
-      entries.push({ status: entry.status, assignment });
+      entries.push({ status: entry.status, reason: entry.reason, assignment });
     }
   });
   return { entries, notConfirmed };
@@ -126,7 +137,7 @@ function changeOf(entry: ResolvedEntry, row: MemberAttendance | undefined): Chan
     : { kind: "correction", entry, row };
 }
 
-function isCorrection(change: Change): change is Correction {
+function isCorrection<T extends Change>(change: T): change is Extract<T, { kind: "correction" }> {
   return change.kind === "correction";
 }
 
@@ -199,10 +210,13 @@ function confirmedAuditOf(
 
 /**
  * MEMBER_ATTENDANCE_CORRECTED of a correction: the signature as it was and as it is now, each with
- * the assignment it was signed through (a member assigned again changes it).
+ * the assignment it was signed through (a member assigned again changes it), and the id of the
+ * correction recorded in `member_attendance_corrections`. Never its reason, nor whether there was
+ * one: the reason is free text that may carry health data (RNF-13).
  */
 function correctedAuditOf(
   change: RecordedCorrection,
+  correctionId: string,
   actorId: string,
   now: Date,
 ): AuditableActionEvent {
@@ -224,6 +238,7 @@ function correctedAuditOf(
       confirmedAt: now,
       hourEntryId: change.hourEntryId,
       assignmentId: entry.assignment.id,
+      correctionId,
     },
     now,
   );
@@ -255,15 +270,20 @@ export class MemberAttendanceService {
 
   /**
    * `GET /lessons/:id/attendance/members`: the confirmed assignments of the lesson, the teacher
-   * first, each with the attendance of its member, who signed it and the hour entry. 404
-   * LESSON_NOT_FOUND for an id that is not a lesson; a cancelled lesson is read the same way. A
-   * plain read: no transaction, no lock and no event.
+   * first, each with the attendance of its member, who signed it, the hour entry and the corrections
+   * of the attendance. The reason of a correction is shown only to whoever can correct attendance
+   * (`attendance.correct` in any scope), null to the others (GUS-180). 404 LESSON_NOT_FOUND for an id
+   * that is not a lesson; a cancelled lesson is read the same way. A plain read: no transaction, no
+   * lock and no event.
    */
-  async listByLesson(requestedLessonId: string): Promise<MemberAttendanceResponseDto[]> {
+  async listByLesson(
+    requestedLessonId: string,
+    actor: AuthUser,
+  ): Promise<MemberAttendanceResponseDto[]> {
     const lesson = await this.lessons.getLessonSummary(requestedLessonId);
     if (lesson === null) throw lessonNotFound();
 
-    return this.readLessonAttendance(lesson.id);
+    return this.readLessonAttendance(lesson.id, reasonVisibilityOf(this.policy, actor));
   }
 
   /**
@@ -276,6 +296,10 @@ export class MemberAttendanceService {
    * hours). Who may: every entry passes `PermissionPolicy.assertCan(attendance.confirmMember)` with
    * the confirmed teacher of the lesson as `lessonTeacherIds`, so nobody signs her own attendance
    * and a member only signs in the lesson she teaches; a correction needs attendance.correct too.
+   *
+   * A correction is also recorded in `member_attendance_corrections` (from, to, who, when) with the
+   * optional `reason` of ITS entry, null when it has none (GUS-180). The reason of a first signature
+   * and of a no-op is ignored, with no error, so repeating a PUT of a correction is not a 400.
    *
    * Errors, in the order they are answered: 400 DUPLICATE_ASSIGNMENT (an id repeated in any letter
    * case, before the transaction), 404 LESSON_NOT_FOUND, 409 LESSON_CANCELLED, 409 LESSON_IN_FUTURE
@@ -290,11 +314,13 @@ export class MemberAttendanceService {
    * same lesson run one after the other, and the one that waits reads again and becomes a no-op),
    * the confirmed assignments FOR SHARE (they conflict with the FOR UPDATE of their confirmation and
    * cancellation), then the entries to reverse FOR UPDATE in the order of their ids, in ONE call.
-   * The writes are sequential on purpose: one manager is one connection, and the audit events keep
-   * the order of the body.
+   * The corrections are only inserted, after the updates of the rows: no lock is added. The writes
+   * are sequential on purpose: one manager is one connection, and the audit events keep the order
+   * of the body.
    *
    * Emits, after the commit: the events of the hours in the order they were written, then
-   * MEMBER_ATTENDANCE_CONFIRMED and MEMBER_ATTENDANCE_CORRECTED in the order of the body.
+   * MEMBER_ATTENDANCE_CONFIRMED and MEMBER_ATTENDANCE_CORRECTED in the order of the body. The latter
+   * carries the id of the correction and never its reason (RNF-13).
    */
   async confirm(
     requestedLessonId: string,
@@ -304,6 +330,7 @@ export class MemberAttendanceService {
     const requested: RequestedEntry[] = dto.entries.map((entry) => ({
       assignmentId: entry.assignmentId.toLowerCase(),
       status: entry.status,
+      reason: entry.reason ?? null,
     }));
     const repeated = repeatedPositions(requested.map((entry) => entry.assignmentId));
     if (repeated.length > 0) throw duplicateAssignment(repeated);
@@ -345,7 +372,7 @@ export class MemberAttendanceService {
     for (const auditEvent of outcome.auditEvents) {
       this.eventEmitter.emit(AUDITABLE_ACTION_EVENT, auditEvent);
     }
-    return this.readLessonAttendance(outcome.lessonId);
+    return this.readLessonAttendance(outcome.lessonId, reasonVisibilityOf(this.policy, actor));
   }
 
   /**
@@ -447,8 +474,9 @@ export class MemberAttendanceService {
   }
 
   /**
-   * The rows of the attendance: one insert of the first signatures, then one update per
-   * correction. Returns their audit events in the order of the body.
+   * The rows of the attendance: one insert of the first signatures, one update per correction, then
+   * one insert of the corrections (their history, with the reason). Returns the audit events in the
+   * order of the body.
    */
   private async writeAttendance(
     manager: EntityManager,
@@ -465,6 +493,17 @@ export class MemberAttendanceService {
       now,
     );
 
+    const corrections = changes.filter(isCorrection);
+    for (const correction of corrections) {
+      await this.applyCorrection(manager, correction, actorId, now);
+    }
+    const correctionsByAttendance = await this.insertCorrections(
+      manager,
+      corrections,
+      actorId,
+      now,
+    );
+
     const auditEvents: AuditableActionEvent[] = [];
     for (const change of changes) {
       switch (change.kind) {
@@ -476,10 +515,14 @@ export class MemberAttendanceService {
           auditEvents.push(confirmedAuditOf(row, lesson.id, actorId, now));
           break;
         }
-        case "correction":
-          await this.applyCorrection(manager, change, actorId, now);
-          auditEvents.push(correctedAuditOf(change, actorId, now));
+        case "correction": {
+          const recorded = correctionsByAttendance.get(change.row.id);
+          if (recorded === undefined) {
+            throw new Error(`The correction of the attendance ${change.row.id} was not inserted.`);
+          }
+          auditEvents.push(correctedAuditOf(change, recorded.id, actorId, now));
           break;
+        }
         case "unchanged":
           break;
         default: {
@@ -545,13 +588,45 @@ export class MemberAttendanceService {
   }
 
   /**
-   * The list of a lesson in four queries however many people it has: the confirmed assignments,
-   * their attendance (one `IN`) and every name in ONE call to `PeopleService.findRefsByIds` (the
-   * members and who signed). A lesson without confirmed staff answers [] without reading the
-   * attendance. The attendance is matched by the person, not by the assignment: a member assigned
-   * again keeps the attendance she had.
+   * The history of the corrections of the batch in ONE insert, in the order of the body, by
+   * attendance row (one per person in a lesson): from the status the row had to the one it has now,
+   * the reason of the entry (null when it has none), who corrected it and the instant of the call.
+   * It only inserts, after the updates of the rows, so it adds no lock to the order of P11.
    */
-  private async readLessonAttendance(lessonId: string): Promise<MemberAttendanceResponseDto[]> {
+  private async insertCorrections(
+    manager: EntityManager,
+    corrections: readonly RecordedCorrection[],
+    actorId: string,
+    now: Date,
+  ): Promise<Map<string, MemberAttendanceCorrection>> {
+    const rows = corrections.map(({ row, entry }) =>
+      manager.create(MemberAttendanceCorrection, {
+        memberAttendanceId: row.id,
+        fromStatus: row.status,
+        toStatus: entry.status,
+        reason: entry.reason,
+        correctedById: actorId,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    const inserted = rows.length === 0 ? [] : await manager.save(MemberAttendanceCorrection, rows);
+    return new Map(inserted.map((correction) => [correction.memberAttendanceId, correction]));
+  }
+
+  /**
+   * The list of a lesson with one query per kind of data however many people it has: the confirmed
+   * assignments, their attendance (one `IN`), the corrections of that attendance (one `IN`, the
+   * oldest first) and every name in ONE call to `PeopleService.findRefsByIds` (the members, who
+   * signed and who corrected). A lesson without confirmed staff answers [] without reading the
+   * attendance, and one without signed attendance reads no corrections. The attendance is matched by
+   * the person, not by the assignment: a member assigned again keeps the attendance she had, and its
+   * corrections.
+   */
+  private async readLessonAttendance(
+    lessonId: string,
+    visibility: ReasonVisibility,
+  ): Promise<MemberAttendanceResponseDto[]> {
     const staff = await this.confirmedStaff.findConfirmedAssignments(lessonId);
     if (staff.length === 0) return [];
 
@@ -560,19 +635,35 @@ export class MemberAttendanceService {
       .getRepository(MemberAttendance)
       .find({ where: { lessonId, personId: In(personIds) } });
     const rowsByPerson = new Map(rows.map((row) => [row.personId, row]));
+    const corrections = await this.findCorrections(rows.map((row) => row.id));
+    const correctionsByRow = correctionsByAttendanceOf(corrections);
 
     const people = await this.people.findRefsByIds([
       ...personIds,
       ...rows.map((row) => row.confirmedById),
+      ...corrections.map((correction) => correction.correctedById),
     ]);
     const peopleById = new Map(people.map((person) => [person.id, person]));
 
-    return staff.map((assignment) =>
-      toMemberAttendanceResponse(
+    return staff.map((assignment) => {
+      const row = rowsByPerson.get(assignment.personId) ?? null;
+      return toMemberAttendanceResponse(
         assignment,
-        rowsByPerson.get(assignment.personId) ?? null,
+        row,
+        row === null ? [] : (correctionsByRow.get(row.id) ?? []),
         peopleById,
-      ),
-    );
+        visibility,
+      );
+    });
+  }
+
+  /** The corrections of the attendance rows, the oldest first, in ONE query; no row, no query. */
+  private async findCorrections(rowIds: readonly string[]): Promise<MemberAttendanceCorrection[]> {
+    if (rowIds.length === 0) return [];
+
+    return this.dataSource.getRepository(MemberAttendanceCorrection).find({
+      where: { memberAttendanceId: In([...rowIds]) },
+      order: { createdAt: "ASC", id: "ASC" },
+    });
   }
 }

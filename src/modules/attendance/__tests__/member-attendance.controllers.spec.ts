@@ -106,8 +106,8 @@ describe("the controllers of the attendance", () => {
       ],
     };
 
-    expect(await controller.listMemberAttendance(LESSON_ID)).toEqual(["list"]);
-    expect(service.listByLesson).toHaveBeenCalledWith(LESSON_ID);
+    expect(await controller.listMemberAttendance(LESSON_ID, ACTOR)).toEqual(["list"]);
+    expect(service.listByLesson).toHaveBeenCalledWith(LESSON_ID, ACTOR);
     expect(await controller.confirmMemberAttendance(LESSON_ID, body, ACTOR)).toEqual(["after"]);
     expect(service.confirm).toHaveBeenCalledWith(LESSON_ID, body, ACTOR);
   });

@@ -29,7 +29,9 @@ const LESSON_NOT_FOUND_RESPONSE = { type: ApiErrorDto, description: "LESSON_NOT_
 /**
  * The attendance of the members of a lesson (F6.2): its confirmed teacher and monitors, and whether
  * each one was there. Reading needs lessons.view (every profile), the same permission as reading
- * the lesson and its assignments, with no free text and no personal data beyond the names.
+ * the lesson and its assignments, with no personal data beyond the names. The only free text is the
+ * reason of a correction (GUS-180), which may carry health data: the service answers it to whoever
+ * can correct attendance and null to the others, so the controller hands it the actor.
  *
  * Signing needs attendance.confirmMember, which every profile has; its scope is resolved by the
  * service, entry by entry: a member only in the lesson she is the confirmed teacher of, a director
@@ -52,13 +54,14 @@ export class LessonMemberAttendanceController {
     type: MemberAttendanceResponseDto,
     isArray: true,
     description:
-      "The confirmed assignments of the lesson, the teacher first, each with the attendance of its member, who signed it and the hour entry it generated. An attendance not signed yet has status, confirmedBy, confirmedAt and hourEntryId null. Not paginated.",
+      "The confirmed assignments of the lesson, the teacher first, each with the attendance of its member, who signed it, the hour entry it generated and its corrections; the reason of a correction only for whoever can correct attendance. An attendance not signed yet has status, confirmedBy, confirmedAt and hourEntryId null and no corrections. Not paginated.",
   })
   @ApiNotFoundResponse(LESSON_NOT_FOUND_RESPONSE)
   listMemberAttendance(
     @Param("id", LESSON_ID) lessonId: string,
+    @CurrentUser() actor: AuthUser,
   ): Promise<MemberAttendanceResponseDto[]> {
-    return this.memberAttendanceService.listByLesson(lessonId);
+    return this.memberAttendanceService.listByLesson(lessonId, actor);
   }
 
   @Put()
@@ -68,7 +71,7 @@ export class LessonMemberAttendanceController {
     type: MemberAttendanceResponseDto,
     isArray: true,
     description:
-      "The attendance of the lesson after the commit, the same list as the GET. All or none: any error writes nothing.",
+      "The attendance of the lesson after the commit, the same list as the GET, with the corrections (the reason only for whoever can correct attendance). All or none: any error writes nothing.",
   })
   @ApiBadRequestResponse({
     type: ApiErrorDto,

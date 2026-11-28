@@ -66,6 +66,15 @@ interface Actor {
   cookie: string;
 }
 
+interface CorrectionBody {
+  id: string;
+  fromStatus: string;
+  toStatus: string;
+  reason: string | null;
+  correctedBy: { id: string; name: string } | null;
+  correctedAt: string;
+}
+
 interface MemberAttendanceBody {
   assignmentId: string;
   person: { id: string; name: string } | null;
@@ -74,6 +83,24 @@ interface MemberAttendanceBody {
   confirmedBy: { id: string; name: string } | null;
   confirmedAt: string | null;
   hourEntryId: string | null;
+  corrections: CorrectionBody[];
+}
+
+interface CorrectionRow {
+  id: string;
+  member_attendance_id: string;
+  from_status: string;
+  to_status: string;
+  reason: string | null;
+  corrected_by_id: string;
+  created_at: Date;
+}
+
+/** An entry of the body of the PUT; `reason` is `unknown` so a test can send what is not valid. */
+interface EntryInput {
+  assignmentId: string;
+  status: string;
+  reason?: unknown;
 }
 
 interface HourEntryRow {
@@ -176,9 +203,10 @@ describe("member attendance routes (e2e)", () => {
 
   beforeEach(async () => {
     await dataSource.query(
-      `TRUNCATE TABLE member_attendance, hour_entry_events, hour_entries, lesson_assignments,
-                      lessons, classes, editions, course_lesson_plans, lesson_plan_contents,
-                      lesson_plans, course_prerequisites, courses, invites, departments, people
+      `TRUNCATE TABLE member_attendance_corrections, member_attendance, hour_entry_events,
+                      hour_entries, lesson_assignments, lessons, classes, editions,
+                      course_lesson_plans, lesson_plan_contents, lesson_plans, course_prerequisites,
+                      courses, invites, departments, people
        RESTART IDENTITY CASCADE`,
     );
 
@@ -273,11 +301,7 @@ describe("member attendance routes (e2e)", () => {
   // HTTP and database helpers
   // ---------------------------------------------------------------------------
 
-  function putAttendance(
-    actor: Actor,
-    entries: Array<{ assignmentId: string; status: string }>,
-    forLessonId = lessonId,
-  ) {
+  function putAttendance(actor: Actor, entries: EntryInput[], forLessonId = lessonId) {
     return request(app.getHttpServer())
       .put(`/lessons/${forLessonId}/attendance/members`)
       .set("Cookie", actor.cookie)
@@ -329,6 +353,24 @@ describe("member attendance routes (e2e)", () => {
     return dataSource.query(
       `SELECT assignment_id, person_id, status, confirmed_by_id, hour_entry_id
          FROM member_attendance ORDER BY person_id`,
+    );
+  }
+
+  /** The id of the attendance row of a person in the lesson of the scenery. */
+  async function attendanceIdOf(personId: string): Promise<string> {
+    const rows: Array<{ id: string }> = await dataSource.query(
+      `SELECT id FROM member_attendance WHERE lesson_id = $1 AND person_id = $2`,
+      [lessonId, personId],
+    );
+    if (rows.length !== 1) throw new Error(`${personId} has ${rows.length} attendance rows.`);
+    return rows[0].id;
+  }
+
+  /** Every correction of the attendance of the members, the oldest first. */
+  async function correctionRows(): Promise<CorrectionRow[]> {
+    return dataSource.query(
+      `SELECT id, member_attendance_id, from_status, to_status, reason, corrected_by_id, created_at
+         FROM member_attendance_corrections ORDER BY created_at, id`,
     );
   }
 
@@ -742,8 +784,13 @@ describe("member attendance routes (e2e)", () => {
           confirmedBy: null,
           confirmedAt: null,
           hourEntryId: null,
+          corrections: [],
         });
-        expect(list[1]).toMatchObject({ status: "present", confirmedBy: { id: teacher.id } });
+        expect(list[1]).toMatchObject({
+          status: "present",
+          confirmedBy: { id: teacher.id },
+          corrections: [],
+        });
       }
     });
   });
@@ -792,6 +839,7 @@ describe("member attendance routes (e2e)", () => {
             },
             status: "absent",
             confirmedAt: expect.any(String),
+            corrections: [],
           },
           {
             lesson: {
@@ -803,6 +851,7 @@ describe("member attendance routes (e2e)", () => {
             },
             status: "present",
             confirmedAt: expect.any(String),
+            corrections: [],
           },
         ],
       });
@@ -820,6 +869,317 @@ describe("member attendance routes (e2e)", () => {
       for (const id of [UNKNOWN_ID, "not-a-uuid"]) {
         const missing = await getHistory(directorComms, id).expect(404);
         expect(missing.body).toMatchObject({ error: "MEMBER_NOT_FOUND" });
+      }
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // The reason of a correction (GUS-180)
+  // ---------------------------------------------------------------------------
+
+  describe("the reason of a correction", () => {
+    const REASON = "Marcado por engano: o monitor não veio.";
+
+    /** The teacher signs the monitor present; the events are collected from then on. */
+    async function monitorSignedPresent(): Promise<AuditableActionEvent[]> {
+      await putAttendance(teacher, [{ assignmentId: monitorAssignment, status: "present" }]).expect(
+        200,
+      );
+      return collectEvents();
+    }
+
+    it("CA1: coordination corrects present to absent without a reason: the same answer and hours as before, plus one correction with reason null", async () => {
+      const events = await monitorSignedPresent();
+      const [entry] = await entriesOf(lessonId);
+
+      const res = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent" },
+      ]).expect(200);
+
+      // What a correction did before the reason existed: the same answer, the hours reversed and
+      // the same events.
+      const item = itemOf(res.body as MemberAttendanceBody[], monitorAssignment);
+      expect(item).toMatchObject({
+        status: "absent",
+        confirmedBy: { id: coordinator.id },
+        hourEntryId: null,
+      });
+      expect((await entriesOf(lessonId))[0].deleted_at).toBeInstanceOf(Date);
+      expect((await historyOf(entry.id)).at(-1)).toMatchObject({
+        type: "reversed",
+        actor_id: coordinator.id,
+      });
+      expect(events.map((event) => event.action)).toEqual([
+        AuditableAction.HOUR_ENTRY_REVERSED,
+        AuditableAction.MEMBER_ATTENDANCE_CORRECTED,
+      ]);
+
+      // Plus the history of the correction, with no reason.
+      expect(await correctionRows()).toEqual([
+        {
+          id: expect.any(String),
+          member_attendance_id: await attendanceIdOf(monitor.id),
+          from_status: "present",
+          to_status: "absent",
+          reason: null,
+          corrected_by_id: coordinator.id,
+          created_at: expect.any(Date),
+        },
+      ]);
+      expect(item.corrections).toEqual([
+        {
+          id: expect.any(String),
+          fromStatus: "present",
+          toStatus: "absent",
+          reason: null,
+          correctedBy: { id: coordinator.id, name: "Coordinator" },
+          correctedAt: expect.any(String),
+        },
+      ]);
+      expect(events[1].after).toMatchObject({ correctionId: item.corrections[0].id });
+    });
+
+    it("CA2: with a reason, coordination corrects present to absent: one row with from, to, the trimmed reason, who and when; the PUT, the list of the lesson and the history show it; the event carries the correctionId and never the reason", async () => {
+      const events = await monitorSignedPresent();
+
+      const res = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent", reason: `  ${REASON}  ` },
+      ]).expect(200);
+
+      const attendanceId = await attendanceIdOf(monitor.id);
+      const [correction] = await correctionRows();
+      expect(correction).toEqual({
+        id: expect.any(String),
+        member_attendance_id: attendanceId,
+        from_status: "present",
+        to_status: "absent",
+        reason: REASON,
+        corrected_by_id: coordinator.id,
+        created_at: expect.any(Date),
+      });
+      // "When" is the instant of the call: the same one the row of the attendance was stamped with.
+      const signed: Array<{ confirmed_at: Date }> = await dataSource.query(
+        `SELECT confirmed_at FROM member_attendance WHERE id = $1`,
+        [attendanceId],
+      );
+      expect(correction.created_at).toEqual(signed[0].confirmed_at);
+
+      const shown = [
+        {
+          id: correction.id,
+          fromStatus: "present",
+          toStatus: "absent",
+          reason: REASON,
+          correctedBy: { id: coordinator.id, name: "Coordinator" },
+          correctedAt: correction.created_at.toISOString(),
+        },
+      ];
+      expect(itemOf(res.body as MemberAttendanceBody[], monitorAssignment).corrections).toEqual(
+        shown,
+      );
+      const list = (await getAttendance(coordinator).expect(200)).body as MemberAttendanceBody[];
+      expect(itemOf(list, monitorAssignment).corrections).toEqual(shown);
+      const history = await getHistory(coordinator, monitor.id).expect(200);
+      expect(history.body.items[0].corrections).toEqual(shown);
+
+      const corrected = events.filter(
+        (event) => event.action === AuditableAction.MEMBER_ATTENDANCE_CORRECTED,
+      );
+      expect(corrected).toHaveLength(1);
+      expect(corrected[0].after).toMatchObject({ status: "absent", correctionId: correction.id });
+      expect(JSON.stringify(events)).not.toContain(REASON);
+    });
+
+    it("keeps the reason per entry in a batch of corrections, and none for the entry that has none", async () => {
+      await putAttendance(coordinator, [
+        { assignmentId: teacherAssignment, status: "present" },
+        { assignmentId: monitorAssignment, status: "present" },
+        { assignmentId: otherMonitorAssignment, status: "present" },
+      ]).expect(200);
+
+      const res = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent", reason: "Faltou por doença." },
+        { assignmentId: otherMonitorAssignment, status: "absent" },
+        {
+          assignmentId: teacherAssignment,
+          status: "absent",
+          reason: "Aula dada por outra pessoa.",
+        },
+      ]).expect(200);
+
+      const body = res.body as MemberAttendanceBody[];
+      const reasonsOf = (assignmentId: string) =>
+        itemOf(body, assignmentId).corrections.map((correction) => correction.reason);
+      expect(reasonsOf(monitorAssignment)).toEqual(["Faltou por doença."]);
+      expect(reasonsOf(otherMonitorAssignment)).toEqual([null]);
+      expect(reasonsOf(teacherAssignment)).toEqual(["Aula dada por outra pessoa."]);
+      expect(await correctionRows()).toHaveLength(3);
+    });
+
+    it("records a blank reason as null, not as an empty text the CHECK would refuse", async () => {
+      await monitorSignedPresent();
+
+      await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent", reason: "   " },
+      ]).expect(200);
+
+      expect(await correctionRows()).toEqual([expect.objectContaining({ reason: null })]);
+    });
+
+    it("ignores the reason of a first signature: no correction row, and the answer has no corrections", async () => {
+      const res = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent", reason: "Isto é ignorado." },
+      ]).expect(200);
+
+      expect(itemOf(res.body as MemberAttendanceBody[], monitorAssignment)).toMatchObject({
+        status: "absent",
+        corrections: [],
+      });
+      expect(await correctionRows()).toEqual([]);
+    });
+
+    it("a correction to the same status with a reason is a no-op: no row, no hours and no event", async () => {
+      await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "present" },
+      ]).expect(200);
+      const events = collectEvents();
+
+      const res = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "present", reason: "Isto é ignorado." },
+      ]).expect(200);
+
+      expect(itemOf(res.body as MemberAttendanceBody[], monitorAssignment).corrections).toEqual([]);
+      expect(await correctionRows()).toEqual([]);
+      expect(await entriesOf(lessonId)).toHaveLength(1);
+      expect(events).toEqual([]);
+    });
+
+    it("answers 400 VALIDATION_FAILED on entries.<i>.reason for 501 characters and for a value that is not a string, and writes nothing", async () => {
+      const fieldsOf = (body: unknown): string[] =>
+        (body as { details: Array<{ field: string }> }).details.map((detail) => detail.field);
+
+      const tooLong = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "present", reason: "x".repeat(501) },
+      ]).expect(400);
+      expect(tooLong.body).toMatchObject({ error: "VALIDATION_FAILED" });
+      expect(fieldsOf(tooLong.body)).toEqual(["entries.0.reason"]);
+
+      const notAString = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "present" },
+        { assignmentId: otherMonitorAssignment, status: "absent", reason: 42 },
+      ]).expect(400);
+      expect(notAString.body).toMatchObject({ error: "VALIDATION_FAILED" });
+      expect(fieldsOf(notAString.body)).toEqual(["entries.1.reason"]);
+
+      expect(await attendanceRows()).toEqual([]);
+      expect(await correctionRows()).toEqual([]);
+      expect(await entriesOf(lessonId)).toEqual([]);
+    });
+
+    it("answers 403 FORBIDDEN to the teacher who corrects with a reason, and records no correction", async () => {
+      await monitorSignedPresent();
+
+      const res = await putAttendance(teacher, [
+        { assignmentId: monitorAssignment, status: "absent", reason: REASON },
+      ]).expect(403);
+
+      expect(res.body).toMatchObject({ error: "FORBIDDEN" });
+      expect(await correctionRows()).toEqual([]);
+      expect(await attendanceRows()).toEqual([expect.objectContaining({ status: "present" })]);
+    });
+
+    it("keeps the history of two corrections of the same attendance, the oldest first, each with its own reason and author", async () => {
+      await monitorSignedPresent();
+      await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent", reason: "Faltou por doença." },
+      ]).expect(200);
+
+      const res = await putAttendance(director, [
+        {
+          assignmentId: monitorAssignment,
+          status: "present",
+          reason: "Trouxe o atestado de presença.",
+        },
+      ]).expect(200);
+
+      const { corrections } = itemOf(res.body as MemberAttendanceBody[], monitorAssignment);
+      expect(
+        corrections.map((correction) => [
+          correction.fromStatus,
+          correction.toStatus,
+          correction.reason,
+          correction.correctedBy?.id,
+        ]),
+      ).toEqual([
+        ["present", "absent", "Faltou por doença.", coordinator.id],
+        ["absent", "present", "Trouxe o atestado de presença.", director.id],
+      ]);
+      expect(await correctionRows()).toHaveLength(2);
+    });
+
+    it("shows the reason to a director and to coordination, and null to the teacher of the lesson and to the member herself, in the list and in the answer of the PUT", async () => {
+      await monitorSignedPresent();
+      await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent", reason: REASON },
+      ]).expect(200);
+
+      for (const [actor, expected] of [
+        [coordinator, REASON],
+        [director, REASON],
+        [directorComms, REASON],
+        [teacher, null],
+        [monitor, null],
+      ] as const) {
+        const list = (await getAttendance(actor).expect(200)).body as MemberAttendanceBody[];
+
+        // Only the reason is hidden: what happened, who did it and when is shown to every profile.
+        expect(itemOf(list, monitorAssignment).corrections).toEqual([
+          {
+            id: expect.any(String),
+            fromStatus: "present",
+            toStatus: "absent",
+            reason: expected,
+            correctedBy: { id: coordinator.id, name: "Coordinator" },
+            correctedAt: expect.any(String),
+          },
+        ]);
+      }
+
+      // The answer of a PUT is read with the same rule: the teacher signs but does not correct.
+      const asTeacher = await putAttendance(teacher, [
+        { assignmentId: monitorAssignment, status: "absent" },
+      ]).expect(200);
+      expect(
+        itemOf(asTeacher.body as MemberAttendanceBody[], monitorAssignment).corrections.map(
+          (correction) => correction.reason,
+        ),
+      ).toEqual([null]);
+    });
+
+    it("GET /members/:id/attendance shows the corrections of each item with the reason to coordination and to the director of the department", async () => {
+      await monitorSignedPresent();
+      await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent", reason: REASON },
+      ]).expect(200);
+      const [correction] = await correctionRows();
+
+      for (const actor of [coordinator, director]) {
+        const res = await getHistory(actor, monitor.id).expect(200);
+
+        expect(res.body.items).toHaveLength(1);
+        expect(res.body.items[0]).toMatchObject({
+          status: "absent",
+          corrections: [
+            {
+              id: correction.id,
+              fromStatus: "present",
+              toStatus: "absent",
+              reason: REASON,
+              correctedBy: { id: coordinator.id, name: "Coordinator" },
+              correctedAt: correction.created_at.toISOString(),
+            },
+          ],
+        });
       }
     });
   });

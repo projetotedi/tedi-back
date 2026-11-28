@@ -2,11 +2,15 @@ import "reflect-metadata";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { flattenValidationErrors } from "@shared/filters/http-exception.filter";
-import { MEMBER_ATTENDANCE_MAX_ENTRIES } from "../dto/attendance-limits";
+import {
+  MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH,
+  MEMBER_ATTENDANCE_MAX_ENTRIES,
+} from "../dto/attendance-limits";
 import { ConfirmMemberAttendanceDto } from "../dto/confirm-member-attendance.dto";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 
 const ASSIGNMENT_ID = "01999a3e-7c1b-7000-8000-0000000000a1";
+const OTHER_ASSIGNMENT_ID = "01999a3e-7c1b-7000-8000-0000000000a2";
 
 async function check(body: Record<string, unknown>) {
   const dto = plainToInstance(ConfirmMemberAttendanceDto, body);
@@ -53,6 +57,44 @@ describe("ConfirmMemberAttendanceDto", () => {
         })
       ).fields.sort(),
     ).toEqual(["entries.1.assignmentId", "entries.1.status"]);
+  });
+
+  it("accepts an optional reason per entry: omitted, null, trimmed, empty or blank becomes null, exactly 500 characters", async () => {
+    const omitted = await check({ entries: [{ assignmentId: ASSIGNMENT_ID, status: "absent" }] });
+    expect(omitted.errors).toHaveLength(0);
+    expect(omitted.dto.entries[0].reason).toBeUndefined();
+
+    const full = "x".repeat(MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH);
+    const cases: Array<[unknown, string | null]> = [
+      [null, null],
+      ["", null],
+      ["   ", null],
+      ["  Marcado por engano: o monitor não veio.  ", "Marcado por engano: o monitor não veio."],
+      [full, full],
+      [`  ${full}  `, full],
+    ];
+    for (const [reason, expected] of cases) {
+      const { dto, errors } = await check({
+        entries: [{ assignmentId: ASSIGNMENT_ID, status: "absent", reason }],
+      });
+
+      expect(errors).toHaveLength(0);
+      expect(dto.entries[0].reason).toBe(expected);
+    }
+  });
+
+  it("rejects a reason over 500 characters or not a string, on entries.<i>.reason", async () => {
+    const tooLong = "x".repeat(MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH + 1);
+    for (const reason of [tooLong, 42, true, ["Faltou."], { text: "Faltou." }]) {
+      const { fields } = await check({
+        entries: [
+          { assignmentId: ASSIGNMENT_ID, status: "present" },
+          { assignmentId: OTHER_ASSIGNMENT_ID, status: "absent", reason },
+        ],
+      });
+
+      expect(fields).toEqual(["entries.1.reason"]);
+    }
   });
 
   it("drops the fields the body does not declare", async () => {

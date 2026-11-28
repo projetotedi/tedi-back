@@ -1,20 +1,27 @@
 import { Injectable } from "@nestjs/common";
-import { DataSource } from "typeorm";
+import { DataSource, In } from "typeorm";
 import { LessonsService, LessonStatus } from "@modules/lessons/services/lessons.service";
 import { MembersService } from "@modules/people/services/members.service";
+import { PeopleService } from "@modules/people/services/people.service";
 import { AuthUser } from "@shared/decorators/auth-user.type";
 import { Permission } from "@shared/permissions/permission.enum";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { MemberAttendanceHistoryResponseDto } from "../dto/member-attendance-history.response.dto";
+import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import { memberNotFound } from "./attendance-errors";
-import { toMemberAttendanceHistoryItem } from "./member-attendance-response.mapper";
+import {
+  correctionsByAttendanceOf,
+  reasonVisibilityOf,
+  toMemberAttendanceHistoryItem,
+} from "./member-attendance-response.mapper";
 
 /**
  * The attendance history of a member for her record (F6.4, GUS-168): the lessons she was at, and
- * missed, as teacher or monitor. The member comes from MembersService and the lessons from
- * LessonsService: this module touches no table of another one.
+ * missed, as teacher or monitor, each with the corrections of its attendance (GUS-180). The member
+ * comes from MembersService, the lessons from LessonsService and the names of who corrected from
+ * PeopleService: this module touches no table of another one.
  */
 @Injectable()
 export class MemberAttendanceHistoryService {
@@ -22,6 +29,7 @@ export class MemberAttendanceHistoryService {
     private readonly dataSource: DataSource,
     private readonly members: MembersService,
     private readonly lessons: LessonsService,
+    private readonly people: PeopleService,
     private readonly policy: PermissionPolicy,
   ) {}
 
@@ -32,6 +40,11 @@ export class MemberAttendanceHistoryService {
    * totals: a cancelled lesson did not happen (RN-07), so an absence in it is not an absence. That
    * filter runs after loading, because the status lives in `lessons`; the list is not paginated, so
    * nothing is lost (risk 5 of docs/ARCHITECTURE.md section 18).
+   *
+   * Each item carries the corrections of its attendance, the oldest first, read for the rows that
+   * were kept in ONE query, with the names of who corrected in ONE call to
+   * `PeopleService.findRefsByIds`; the reason of a correction is shown only to whoever can correct
+   * attendance, by the same rule as the list of a lesson. A member without attendance reads neither.
    *
    * 404 MEMBER_NOT_FOUND for an id that is not a member (the predicate of the member record), BEFORE
    * the scope. Scope (`members.view`): coordination and the superadmin read every member; a director
@@ -50,6 +63,7 @@ export class MemberAttendanceHistoryService {
       personId: member.id,
       departmentIds: member.departmentIds,
     });
+    const visibility = reasonVisibilityOf(this.policy, actor);
 
     const rows = await this.dataSource
       .getRepository(MemberAttendance)
@@ -73,12 +87,40 @@ export class MemberAttendanceHistoryService {
           a.row.id.localeCompare(b.row.id),
       );
 
+    const corrections = await this.findCorrections(kept.map(({ row }) => row.id));
+    const correctionsByRow = correctionsByAttendanceOf(corrections);
+    const correctors =
+      corrections.length === 0
+        ? []
+        : await this.people.findRefsByIds(
+            corrections.map((correction) => correction.correctedById),
+          );
+    const peopleById = new Map(correctors.map((person) => [person.id, person]));
+
     return {
       totals: {
         present: kept.filter(({ row }) => row.status === MemberAttendanceStatus.PRESENT).length,
         absent: kept.filter(({ row }) => row.status === MemberAttendanceStatus.ABSENT).length,
       },
-      items: kept.map(({ row, lesson }) => toMemberAttendanceHistoryItem(row, lesson)),
+      items: kept.map(({ row, lesson }) =>
+        toMemberAttendanceHistoryItem(
+          row,
+          lesson,
+          correctionsByRow.get(row.id) ?? [],
+          peopleById,
+          visibility,
+        ),
+      ),
     };
+  }
+
+  /** The corrections of the attendance rows, the oldest first, in ONE query; no row, no query. */
+  private async findCorrections(rowIds: readonly string[]): Promise<MemberAttendanceCorrection[]> {
+    if (rowIds.length === 0) return [];
+
+    return this.dataSource.getRepository(MemberAttendanceCorrection).find({
+      where: { memberAttendanceId: In([...rowIds]) },
+      order: { createdAt: "ASC", id: "ASC" },
+    });
   }
 }
