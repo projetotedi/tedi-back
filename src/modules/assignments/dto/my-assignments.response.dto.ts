@@ -11,18 +11,23 @@ export class MyAssignmentsTotalsDto {
     type: "integer",
     example: 3,
     description:
-      "Lessons of the period where the member is pending or confirmed (Próximas aulas): always confirmed plus pending. It counts the whole period, including days before today when `from` is in the past; without `from` the period starts today.",
+      "Lessons of the period where the member is pending or confirmed (Próximas aulas): always confirmed plus pending. It counts the whole period, including days before today when `from` is in the past; without `from` the period starts today. A cancelled lesson counts in no total, whatever the status of its item (GUS-201).",
   })
   upcoming!: number;
 
-  @ApiProperty({ type: "integer", example: 2, description: "Items with status confirmed." })
+  @ApiProperty({
+    type: "integer",
+    example: 2,
+    description:
+      "Items with status confirmed. A cancelled lesson counts in no total, whatever the status of its item (GUS-201).",
+  })
   confirmed!: number;
 
   @ApiProperty({
     type: "integer",
     example: 1,
     description:
-      "Items with status pending (Aguardando confirmação): an application or a direct assignment still waiting. An expired application is not one (GUS-179).",
+      "Items with status pending (Aguardando confirmação): an application or a direct assignment still waiting. An expired application is not one (GUS-179). A cancelled lesson counts in no total, whatever the status of its item (GUS-201).",
   })
   pending!: number;
 
@@ -60,7 +65,7 @@ export class MyAssignmentResponseDto {
     enumName: "AssignmentStatus",
     example: AssignmentStatus.PENDING,
     description:
-      "The latest status of the member in the lesson: the active one (pending or confirmed) when there is one, else the latest declined, cancelled or expired. A pending application of a lesson before today is answered as expired (GUS-179).",
+      "The latest status of the member in the lesson: the active one (pending or confirmed) when there is one, else the latest declined, cancelled or expired. A pending application of a lesson before today is answered as expired (GUS-179). In a cancelled lesson: cancelled for an assignment and expired for an application that the cancellation ended (GUS-179, GUS-201).",
   })
   status!: AssignmentStatus;
 
@@ -107,7 +112,7 @@ export class MyAssignmentsResponseDto {
     type: () => MyAssignmentResponseDto,
     isArray: true,
     description:
-      "One item per lesson of the period where the member has an assignment, soonest first (by date, start time and id). Not paginated: the period holds at most 42 days.",
+      "One item per lesson of the period where the member has an assignment, cancelled lessons included (the assignment the cancellation ended shows as cancelled, the application as expired, both with statusReason lesson_cancelled, GUS-201), soonest first (by date, start time and id, the cancelled ones among the others). Not paginated: the period holds at most 42 days.",
   })
   items!: MyAssignmentResponseDto[];
 }

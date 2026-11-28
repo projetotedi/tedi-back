@@ -33,7 +33,7 @@ export class MyAssignmentsController {
   @ApiOkResponse({
     type: MyAssignmentsResponseDto,
     description:
-      "The lessons of the period (four weeks from today by default) where the member is assigned or applied, with the role and the latest status of each, and the totals of the top of the screen. No note.",
+      "The lessons of the period (four weeks from today by default), cancelled ones included, where the member is assigned or applied, with the role and the latest status of each, and the totals of the top of the screen. The totals leave the cancelled lessons out. No note.",
   })
   @ApiBadRequestResponse(PERIOD_ERRORS_RESPONSE)
   listMyAssignments(
@@ -49,7 +49,7 @@ export class MyAssignmentsController {
     type: OpenLessonResponseDto,
     isArray: true,
     description:
-      "The lessons of the period, from today on and not done, of active classes, that have an open place for some role and where the member holds no place, with the coverage and the open roles of each, soonest first. Not paginated.",
+      "The lessons of the period, from today on, not done and not cancelled, of active classes, that have an open place for some role and where the member holds no place, with the coverage and the open roles of each, soonest first. Not paginated.",
   })
   @ApiBadRequestResponse(PERIOD_ERRORS_RESPONSE)
   listOpenLessons(
