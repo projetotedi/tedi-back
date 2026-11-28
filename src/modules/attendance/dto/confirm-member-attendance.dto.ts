@@ -1,20 +1,30 @@
-import { ApiProperty, ApiSchema } from "@nestjs/swagger";
-import { Type } from "class-transformer";
+import { ApiProperty, ApiPropertyOptional, ApiSchema } from "@nestjs/swagger";
+import { Transform, Type } from "class-transformer";
 import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsEnum,
+  IsOptional,
+  IsString,
   IsUUID,
+  MaxLength,
   ValidateNested,
 } from "class-validator";
+import { trimToNull } from "@shared/dto/transforms";
 import {
   MEMBER_ATTENDANCE_STATUS_DESCRIPTION,
   MemberAttendanceStatus,
 } from "../enums/member-attendance-status.enum";
-import { MEMBER_ATTENDANCE_MAX_ENTRIES } from "./attendance-limits";
+import {
+  MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH,
+  MEMBER_ATTENDANCE_MAX_ENTRIES,
+} from "./attendance-limits";
 
-/** One entry of the batch: a confirmed assignment of the lesson and whether its member was there. */
+/**
+ * One entry of the batch: a confirmed assignment of the lesson, whether its member was there and,
+ * when the entry corrects a signed attendance, why (optional).
+ */
 export class MemberAttendanceEntryDto {
   @ApiProperty({
     type: String,
@@ -34,12 +44,26 @@ export class MemberAttendanceEntryDto {
   })
   @IsEnum(MemberAttendanceStatus)
   status!: MemberAttendanceStatus;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH,
+    example: "Marcado por engano: o monitor não veio.",
+    description:
+      "Why the attendance is corrected. Optional; trimmed, and empty or blank becomes null. Only a correction (the other status of a signed attendance) keeps it; on a first signature or the same status again it is ignored. It goes to the corrections of the attendance, never to an event (it may carry health data).",
+  })
+  @IsOptional()
+  @Transform(trimToNull)
+  @MaxLength(MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH)
+  @IsString()
+  reason?: string | null;
 }
 
 /** The body of `PUT /lessons/:id/attendance/members`: the attendance to sign, all or none. */
 @ApiSchema({
   description:
-    "The attendance of confirmed assignments of the lesson of the URL, from 1 to 100 entries, all or none. The first signature of a member signs it; the same status again changes nothing; the other status is a correction (attendance.correct). Present records the lesson hours of the member; correcting to absent reverses them. Nobody signs her own attendance.",
+    "The attendance of confirmed assignments of the lesson of the URL, from 1 to 100 entries, all or none. The first signature of a member signs it; the same status again changes nothing; the other status is a correction (attendance.correct), recorded in the corrections of the attendance with an optional reason per entry. Present records the lesson hours of the member; correcting to absent reverses them. Nobody signs her own attendance.",
 })
 export class ConfirmMemberAttendanceDto {
   /**

@@ -23,6 +23,7 @@ import {
   AuditableActionEvent,
 } from "@shared/events/auditable-action.event";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
+import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import { MemberAttendanceService } from "../services/member-attendance.service";
@@ -98,6 +99,20 @@ function entry(assignment: ConfirmedAssignment, status: MemberAttendanceStatus) 
   return { assignmentId: assignment.id, status };
 }
 
+/** An entry with the reason of the correction it makes. */
+function entryWithReason(
+  assignment: ConfirmedAssignment,
+  status: MemberAttendanceStatus,
+  reason: string | null,
+) {
+  return { ...entry(assignment, status), reason };
+}
+
+/** The id the mock of `manager.save` gives to the nth correction it inserts. */
+function correctionId(index: number): string {
+  return `01999a3e-7c1b-7000-8000-0000000c000${index}`;
+}
+
 async function httpFailure(promise: Promise<unknown>): Promise<HttpException> {
   try {
     await promise;
@@ -143,7 +158,15 @@ describe("MemberAttendanceService", () => {
   }
 
   function insertedRows(): MemberAttendance[] {
-    return manager.save.mock.calls.flatMap((call) => call[1] as MemberAttendance[]);
+    return manager.save.mock.calls
+      .filter((call) => call[0] === MemberAttendance)
+      .flatMap((call) => call[1] as MemberAttendance[]);
+  }
+
+  function insertedCorrections(): MemberAttendanceCorrection[] {
+    return manager.save.mock.calls
+      .filter((call) => call[0] === MemberAttendanceCorrection)
+      .flatMap((call) => call[1] as MemberAttendanceCorrection[]);
   }
 
   function nothingWritten(): void {
@@ -188,12 +211,17 @@ describe("MemberAttendanceService", () => {
     manager.create.mockImplementation((target: new () => object, data: Record<string, unknown>) =>
       Object.assign(new target(), data),
     );
-    manager.save.mockImplementation(async (_target: unknown, rows: MemberAttendance[]) => {
-      order.push("insert-attendance");
-      return rows.map((row, index) =>
-        Object.assign(row, { id: `01999a3e-7c1b-7000-8000-00000000000${index}` }),
-      );
-    });
+    manager.save.mockImplementation(
+      async (target: unknown, rows: Array<MemberAttendance | MemberAttendanceCorrection>) => {
+        const isCorrection = target === MemberAttendanceCorrection;
+        order.push(isCorrection ? "insert-correction" : "insert-attendance");
+        return rows.map((row, index) =>
+          Object.assign(row, {
+            id: isCorrection ? correctionId(index) : `01999a3e-7c1b-7000-8000-00000000000${index}`,
+          }),
+        );
+      },
+    );
     manager.update.mockImplementation(async () => {
       order.push("update-attendance");
     });
@@ -492,7 +520,7 @@ describe("MemberAttendanceService", () => {
         NOW,
       );
       expect(lessonHours.recordPresence).not.toHaveBeenCalled();
-      expect(manager.save).not.toHaveBeenCalled();
+      expect(insertedRows()).toEqual([]);
       expect(manager.update).toHaveBeenCalledWith(
         MemberAttendance,
         { id: signedRow(MONITOR).id },
@@ -534,7 +562,7 @@ describe("MemberAttendanceService", () => {
       expect(manager.find).toHaveBeenCalledWith(MemberAttendance, {
         where: { lessonId: LESSON.id, personId: In([MONITOR.id]) },
       });
-      expect(manager.save).not.toHaveBeenCalled();
+      expect(insertedRows()).toEqual([]);
       expect(manager.update).toHaveBeenCalledWith(
         MemberAttendance,
         { id: signedRow(MONITOR).id },
@@ -570,6 +598,179 @@ describe("MemberAttendanceService", () => {
       );
       expect(order.indexOf("reverse")).toBeLessThan(order.indexOf("record-hours"));
       expect(manager.update).toHaveBeenCalledTimes(3);
+    });
+
+    it("records one correction per corrected entry in ONE save, in the order of the body, with from, to, reason, who and the instant of the Clock", async () => {
+      manager.find.mockResolvedValue([
+        signedRow(MONITOR),
+        signedRow(OTHER_MONITOR, { status: ABSENT, hourEntryId: null }),
+      ]);
+
+      await service.confirm(
+        LESSON.id,
+        {
+          entries: [
+            entryWithReason(OTHER_MONITOR_ASSIGNMENT, PRESENT, "Chegou depois da chamada."),
+            entryWithReason(MONITOR_ASSIGNMENT, ABSENT, "Marcado por engano: o monitor não veio."),
+          ],
+        },
+        COORDINATOR,
+      );
+
+      expect(manager.save).toHaveBeenCalledTimes(1);
+      expect(manager.save).toHaveBeenCalledWith(MemberAttendanceCorrection, expect.any(Array));
+      expect(insertedCorrections()).toEqual([
+        expect.objectContaining({
+          memberAttendanceId: signedRow(OTHER_MONITOR).id,
+          fromStatus: ABSENT,
+          toStatus: PRESENT,
+          reason: "Chegou depois da chamada.",
+          correctedById: COORDINATOR.id,
+          createdAt: NOW,
+          updatedAt: NOW,
+        }),
+        expect.objectContaining({
+          memberAttendanceId: signedRow(MONITOR).id,
+          fromStatus: PRESENT,
+          toStatus: ABSENT,
+          reason: "Marcado por engano: o monitor não veio.",
+          correctedById: COORDINATOR.id,
+          createdAt: NOW,
+          updatedAt: NOW,
+        }),
+      ]);
+      for (const row of insertedCorrections())
+        expect(row).toBeInstanceOf(MemberAttendanceCorrection);
+      expect(clock.now).toHaveBeenCalledTimes(1);
+      // Only inserts, after the updates of the rows: the order of the locks does not change (P11).
+      expect(order.indexOf("insert-correction")).toBeGreaterThan(
+        order.lastIndexOf("update-attendance"),
+      );
+    });
+
+    it("records a correction with reason null when the entry has none, omitted or null (CA1)", async () => {
+      manager.find.mockResolvedValue([
+        signedRow(MONITOR),
+        signedRow(OTHER_MONITOR, { hourEntryId: "01999a3e-7c1b-7000-8000-000000000e03" }),
+      ]);
+
+      await service.confirm(
+        LESSON.id,
+        {
+          entries: [
+            entry(MONITOR_ASSIGNMENT, ABSENT),
+            entryWithReason(OTHER_MONITOR_ASSIGNMENT, ABSENT, null),
+          ],
+        },
+        COORDINATOR,
+      );
+
+      expect(insertedCorrections()).toEqual([
+        expect.objectContaining({ memberAttendanceId: signedRow(MONITOR).id, reason: null }),
+        expect.objectContaining({ memberAttendanceId: signedRow(OTHER_MONITOR).id, reason: null }),
+      ]);
+      // The rest of the correction is what it was before the reason existed.
+      expect(lessonHours.reverseEntries).toHaveBeenCalledWith(
+        manager,
+        [OLD_ENTRY, "01999a3e-7c1b-7000-8000-000000000e03"],
+        COORDINATOR.id,
+        NOW,
+      );
+      expect(manager.update).toHaveBeenCalledTimes(2);
+      expect(insertedRows()).toEqual([]);
+    });
+
+    it("ignores the reason of a first signature and of an unchanged entry: no correction row", async () => {
+      manager.find.mockResolvedValue([signedRow(OTHER_MONITOR)]);
+
+      await service.confirm(
+        LESSON.id,
+        {
+          entries: [
+            entryWithReason(MONITOR_ASSIGNMENT, PRESENT, "Motivo de uma primeira assinatura."),
+            entryWithReason(OTHER_MONITOR_ASSIGNMENT, PRESENT, "Motivo de quem não mudou."),
+          ],
+        },
+        COORDINATOR,
+      );
+
+      expect(insertedRows()).toEqual([
+        expect.objectContaining({ personId: MONITOR.id, status: PRESENT }),
+      ]);
+      expect(insertedCorrections()).toEqual([]);
+      expect(manager.save).toHaveBeenCalledTimes(1);
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(JSON.stringify([insertedRows(), emitted()])).not.toContain("Motivo");
+    });
+
+    it("MEMBER_ATTENDANCE_CORRECTED carries the correctionId and never the reason", async () => {
+      manager.find.mockResolvedValue([
+        signedRow(MONITOR),
+        signedRow(OTHER_MONITOR, { hourEntryId: "01999a3e-7c1b-7000-8000-000000000e03" }),
+      ]);
+      const reason = "Consulta médica: não pôde comparecer.";
+
+      await service.confirm(
+        LESSON.id,
+        {
+          entries: [
+            entryWithReason(MONITOR_ASSIGNMENT, ABSENT, reason),
+            entry(OTHER_MONITOR_ASSIGNMENT, ABSENT),
+          ],
+        },
+        COORDINATOR,
+      );
+
+      const corrected = emitted().filter(
+        (event) => event.action === AuditableAction.MEMBER_ATTENDANCE_CORRECTED,
+      );
+      expect(corrected.map((event) => [event.targetId, event.after.correctionId])).toEqual([
+        [signedRow(MONITOR).id, correctionId(0)],
+        [signedRow(OTHER_MONITOR).id, correctionId(1)],
+      ]);
+      expect(corrected[0].before).not.toHaveProperty("correctionId");
+      // Not even a flag that says there was a reason: the same keys with and without one.
+      expect(Object.keys(corrected[0].after).sort()).toEqual(
+        Object.keys(corrected[1].after).sort(),
+      );
+      expect(Object.keys(corrected[0].after)).not.toContain("reason");
+      expect(JSON.stringify(emitted())).not.toContain(reason);
+    });
+
+    it("writes no correction when the transaction fails midway, and emits nothing", async () => {
+      manager.find.mockResolvedValue([signedRow(OTHER_MONITOR)]);
+      lessonHours.recordPresence.mockRejectedValue(new Error("connection lost"));
+
+      await expect(
+        service.confirm(
+          LESSON.id,
+          {
+            entries: [
+              entryWithReason(OTHER_MONITOR_ASSIGNMENT, ABSENT, "Faltou."),
+              entry(MONITOR_ASSIGNMENT, PRESENT),
+            ],
+          },
+          COORDINATOR,
+        ),
+      ).rejects.toThrow("connection lost");
+
+      expect(insertedCorrections()).toEqual([]);
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(order).not.toContain("commit");
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("fails the transaction instead of emitting when a correction does not come back from the insert", async () => {
+      manager.find.mockResolvedValue([signedRow(MONITOR)]);
+      manager.save.mockResolvedValue([]);
+
+      await expect(
+        service.confirm(LESSON.id, { entries: [entry(MONITOR_ASSIGNMENT, ABSENT)] }, COORDINATOR),
+      ).rejects.toThrow(
+        `The correction of the attendance ${signedRow(MONITOR).id} was not inserted.`,
+      );
+      expect(order).not.toContain("commit");
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
     });
 
     it("writes nothing of the batch when one entry fails", async () => {
@@ -643,6 +844,7 @@ describe("MemberAttendanceService", () => {
         confirmedAt: NOW,
         hourEntryId: null,
         assignmentId: OTHER_MONITOR_ASSIGNMENT.id,
+        correctionId: correctionId(0),
       });
 
       eventEmitter.emit.mockClear();

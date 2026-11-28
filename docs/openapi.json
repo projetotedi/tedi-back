@@ -1379,7 +1379,7 @@
         "type": "object"
       },
       "ConfirmMemberAttendanceDto": {
-        "description": "The attendance of confirmed assignments of the lesson of the URL, from 1 to 100 entries, all or none. The first signature of a member signs it; the same status again changes nothing; the other status is a correction (attendance.correct). Present records the lesson hours of the member; correcting to absent reverses them. Nobody signs her own attendance.",
+        "description": "The attendance of confirmed assignments of the lesson of the URL, from 1 to 100 entries, all or none. The first signature of a member signs it; the same status again changes nothing; the other status is a correction (attendance.correct), recorded in the corrections of the attendance with an optional reason per entry. Present records the lesson hours of the member; correcting to absent reverses them. Nobody signs her own attendance.",
         "properties": {
           "entries": {
             "description": "From 1 to 100 entries. The same assignment twice, in any letter case, is 400 DUPLICATE_ASSIGNMENT.",
@@ -4938,6 +4938,13 @@
             "description": "A CONFIRMED assignment of the lesson of the URL; any other (pending, declined, cancelled, of another lesson or unknown) is 400 ASSIGNMENT_NOT_CONFIRMED.",
             "example": "01952ef7-0000-7000-8000-000000000006",
             "format": "uuid",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why the attendance is corrected. Optional; trimmed, and empty or blank becomes null. Only a correction (the other status of a signed attendance) keeps it; on a first signature or the same status again it is ignored. It goes to the corrections of the attendance, never to an event (it may carry health data).",
+            "example": "Marcado por engano: o monitor não veio.",
+            "maxLength": 500,
+            "nullable": true,
             "type": "string"
           },
           "status": {

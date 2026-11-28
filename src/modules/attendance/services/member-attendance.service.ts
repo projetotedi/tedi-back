@@ -25,6 +25,7 @@ import { Permission } from "@shared/permissions/permission.enum";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { ConfirmMemberAttendanceDto } from "../dto/confirm-member-attendance.dto";
 import { MemberAttendanceResponseDto } from "../dto/member-attendance.response.dto";
+import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import {
@@ -39,15 +40,20 @@ import { toMemberAttendanceResponse } from "./member-attendance-response.mapper"
 
 const ATTENDANCE_TARGET_TYPE = "member_attendance";
 
-/** An entry of the body, with the id in lower case: the pipe of the DTO accepts upper case. */
+/**
+ * An entry of the body, with the id in lower case: the pipe of the DTO accepts upper case. `reason`
+ * is why it is corrected, already trimmed by the DTO: null when the entry has none.
+ */
 interface RequestedEntry {
   assignmentId: string;
   status: MemberAttendanceStatus;
+  reason: string | null;
 }
 
 /** An entry of the body resolved to the confirmed assignment it names. */
 interface ResolvedEntry {
   status: MemberAttendanceStatus;
+  reason: string | null;
   assignment: ConfirmedAssignment;
 }
 
@@ -113,7 +119,7 @@ function resolveEntries(
     if (assignment === undefined) {
       notConfirmed.push(fieldOf(index));
     } else {
-      entries.push({ status: entry.status, assignment });
+      entries.push({ status: entry.status, reason: entry.reason, assignment });
     }
   });
   return { entries, notConfirmed };
@@ -126,7 +132,7 @@ function changeOf(entry: ResolvedEntry, row: MemberAttendance | undefined): Chan
     : { kind: "correction", entry, row };
 }
 
-function isCorrection(change: Change): change is Correction {
+function isCorrection<T extends Change>(change: T): change is Extract<T, { kind: "correction" }> {
   return change.kind === "correction";
 }
 
@@ -199,10 +205,13 @@ function confirmedAuditOf(
 
 /**
  * MEMBER_ATTENDANCE_CORRECTED of a correction: the signature as it was and as it is now, each with
- * the assignment it was signed through (a member assigned again changes it).
+ * the assignment it was signed through (a member assigned again changes it), and the id of the
+ * correction recorded in `member_attendance_corrections`. Never its reason, nor whether there was
+ * one: the reason is free text that may carry health data (RNF-13).
  */
 function correctedAuditOf(
   change: RecordedCorrection,
+  correctionId: string,
   actorId: string,
   now: Date,
 ): AuditableActionEvent {
@@ -224,6 +233,7 @@ function correctedAuditOf(
       confirmedAt: now,
       hourEntryId: change.hourEntryId,
       assignmentId: entry.assignment.id,
+      correctionId,
     },
     now,
   );
@@ -277,6 +287,10 @@ export class MemberAttendanceService {
    * the confirmed teacher of the lesson as `lessonTeacherIds`, so nobody signs her own attendance
    * and a member only signs in the lesson she teaches; a correction needs attendance.correct too.
    *
+   * A correction is also recorded in `member_attendance_corrections` (from, to, who, when) with the
+   * optional `reason` of ITS entry, null when it has none (GUS-180). The reason of a first signature
+   * and of a no-op is ignored, with no error, so repeating a PUT of a correction is not a 400.
+   *
    * Errors, in the order they are answered: 400 DUPLICATE_ASSIGNMENT (an id repeated in any letter
    * case, before the transaction), 404 LESSON_NOT_FOUND, 409 LESSON_CANCELLED, 409 LESSON_IN_FUTURE
    * (after today in APP_TIME_ZONE; today is fine), 400 ASSIGNMENT_NOT_CONFIRMED (not confirmed in
@@ -290,11 +304,13 @@ export class MemberAttendanceService {
    * same lesson run one after the other, and the one that waits reads again and becomes a no-op),
    * the confirmed assignments FOR SHARE (they conflict with the FOR UPDATE of their confirmation and
    * cancellation), then the entries to reverse FOR UPDATE in the order of their ids, in ONE call.
-   * The writes are sequential on purpose: one manager is one connection, and the audit events keep
-   * the order of the body.
+   * The corrections are only inserted, after the updates of the rows: no lock is added. The writes
+   * are sequential on purpose: one manager is one connection, and the audit events keep the order
+   * of the body.
    *
    * Emits, after the commit: the events of the hours in the order they were written, then
-   * MEMBER_ATTENDANCE_CONFIRMED and MEMBER_ATTENDANCE_CORRECTED in the order of the body.
+   * MEMBER_ATTENDANCE_CONFIRMED and MEMBER_ATTENDANCE_CORRECTED in the order of the body. The latter
+   * carries the id of the correction and never its reason (RNF-13).
    */
   async confirm(
     requestedLessonId: string,
@@ -304,6 +320,7 @@ export class MemberAttendanceService {
     const requested: RequestedEntry[] = dto.entries.map((entry) => ({
       assignmentId: entry.assignmentId.toLowerCase(),
       status: entry.status,
+      reason: entry.reason ?? null,
     }));
     const repeated = repeatedPositions(requested.map((entry) => entry.assignmentId));
     if (repeated.length > 0) throw duplicateAssignment(repeated);
@@ -447,8 +464,9 @@ export class MemberAttendanceService {
   }
 
   /**
-   * The rows of the attendance: one insert of the first signatures, then one update per
-   * correction. Returns their audit events in the order of the body.
+   * The rows of the attendance: one insert of the first signatures, one update per correction, then
+   * one insert of the corrections (their history, with the reason). Returns the audit events in the
+   * order of the body.
    */
   private async writeAttendance(
     manager: EntityManager,
@@ -465,6 +483,17 @@ export class MemberAttendanceService {
       now,
     );
 
+    const corrections = changes.filter(isCorrection);
+    for (const correction of corrections) {
+      await this.applyCorrection(manager, correction, actorId, now);
+    }
+    const correctionsByAttendance = await this.insertCorrections(
+      manager,
+      corrections,
+      actorId,
+      now,
+    );
+
     const auditEvents: AuditableActionEvent[] = [];
     for (const change of changes) {
       switch (change.kind) {
@@ -476,10 +505,14 @@ export class MemberAttendanceService {
           auditEvents.push(confirmedAuditOf(row, lesson.id, actorId, now));
           break;
         }
-        case "correction":
-          await this.applyCorrection(manager, change, actorId, now);
-          auditEvents.push(correctedAuditOf(change, actorId, now));
+        case "correction": {
+          const recorded = correctionsByAttendance.get(change.row.id);
+          if (recorded === undefined) {
+            throw new Error(`The correction of the attendance ${change.row.id} was not inserted.`);
+          }
+          auditEvents.push(correctedAuditOf(change, recorded.id, actorId, now));
           break;
+        }
         case "unchanged":
           break;
         default: {
@@ -542,6 +575,33 @@ export class MemberAttendanceService {
         updatedAt: now,
       },
     );
+  }
+
+  /**
+   * The history of the corrections of the batch in ONE insert, in the order of the body, by
+   * attendance row (one per person in a lesson): from the status the row had to the one it has now,
+   * the reason of the entry (null when it has none), who corrected it and the instant of the call.
+   * It only inserts, after the updates of the rows, so it adds no lock to the order of P11.
+   */
+  private async insertCorrections(
+    manager: EntityManager,
+    corrections: readonly RecordedCorrection[],
+    actorId: string,
+    now: Date,
+  ): Promise<Map<string, MemberAttendanceCorrection>> {
+    const rows = corrections.map(({ row, entry }) =>
+      manager.create(MemberAttendanceCorrection, {
+        memberAttendanceId: row.id,
+        fromStatus: row.status,
+        toStatus: entry.status,
+        reason: entry.reason,
+        correctedById: actorId,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    const inserted = rows.length === 0 ? [] : await manager.save(MemberAttendanceCorrection, rows);
+    return new Map(inserted.map((correction) => [correction.memberAttendanceId, correction]));
   }
 
   /**
