@@ -12,6 +12,7 @@ import { LessonStudentAttendanceController } from "./controllers/lesson-student-
 import { MemberAttendanceController } from "./controllers/member-attendance.controller";
 import { StudentAttendanceController } from "./controllers/student-attendance.controller";
 import { AttendanceCorrection } from "./entities/attendance-correction.entity";
+import { MemberAttendanceCorrection } from "./entities/member-attendance-correction.entity";
 import { MemberAttendance } from "./entities/member-attendance.entity";
 import { StudentAttendance } from "./entities/student-attendance.entity";
 import { EnrollmentAttendanceReaderService } from "./services/enrollment-attendance-reader.service";
@@ -43,7 +44,12 @@ import { StudentRollCallService } from "./services/student-roll-call.service";
   //   department scope of members.view.
   // Not AuthModule: the guard is global.
   imports: [
-    TypeOrmModule.forFeature([MemberAttendance, StudentAttendance, AttendanceCorrection]),
+    TypeOrmModule.forFeature([
+      MemberAttendance,
+      MemberAttendanceCorrection,
+      StudentAttendance,
+      AttendanceCorrection,
+    ]),
     LessonsModule,
     ClassesModule,
     AssignmentsModule,
