@@ -42,6 +42,7 @@ describe("lesson-plan-list.mapper", () => {
           updatedAt: UPDATED_AT,
         },
         ["Teclado"],
+        1,
       ),
     ).toEqual({
       id: "a",
@@ -50,9 +51,41 @@ describe("lesson-plan-list.mapper", () => {
       expectedDurationMinutes: 90,
       materialUrl: null,
       courseCount: 2,
+      classCount: 1,
       status: LessonPlanListStatus.IN_USE,
       archivedAt: null,
       updatedAt: UPDATED_AT,
+    });
+  });
+
+  describe("classCount", () => {
+    const ROW = {
+      id: "a",
+      title: "Teclado",
+      expectedDurationMinutes: 90,
+      materialUrl: null,
+      courseCount: 2,
+      archivedAt: null,
+      updatedAt: UPDATED_AT,
+    };
+
+    it.each([0, 2])("passes classCount %p on as it came", (classCount) => {
+      expect(toLessonPlanListItem(ROW, [], classCount).classCount).toBe(classCount);
+    });
+
+    it("keeps the status about the courses: classes do not make a plan in no course in_use", () => {
+      expect(toLessonPlanListItem({ ...ROW, courseCount: 0 }, [], 3)).toMatchObject({
+        courseCount: 0,
+        classCount: 3,
+        status: LessonPlanListStatus.UNUSED,
+      });
+    });
+
+    it("keeps an archived plan archived whatever its classes", () => {
+      expect(toLessonPlanListItem({ ...ROW, archivedAt: ARCHIVED_AT }, [], 2)).toMatchObject({
+        classCount: 2,
+        status: LessonPlanListStatus.ARCHIVED,
+      });
     });
   });
 });

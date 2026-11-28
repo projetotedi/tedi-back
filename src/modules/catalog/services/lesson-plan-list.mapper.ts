@@ -38,9 +38,15 @@ export function lessonPlanListStatus(
   return courseCount > 0 ? LessonPlanListStatus.IN_USE : LessonPlanListStatus.UNUSED;
 }
 
+/**
+ * A line of the list. `classCount` is how many classes already used the plan (GUS-175): it comes
+ * from the port of the lessons and is only passed on, and it takes no part in the status, which is
+ * about the courses.
+ */
 export function toLessonPlanListItem(
   row: LessonPlanListRow,
   contents: string[],
+  classCount: number,
 ): LessonPlanListItemDto {
   const courseCount = Number(row.courseCount);
 
@@ -51,6 +57,7 @@ export function toLessonPlanListItem(
     expectedDurationMinutes: row.expectedDurationMinutes,
     materialUrl: row.materialUrl,
     courseCount,
+    classCount,
     status: lessonPlanListStatus(row.archivedAt, courseCount),
     archivedAt: row.archivedAt,
     updatedAt: row.updatedAt,

@@ -4269,6 +4269,12 @@
             "nullable": true,
             "type": "string"
           },
+          "classCount": {
+            "description": "Classes that already used the plan: those with at least one lesson generated from it that is not cancelled, archived classes included. It is the number of items of usedInClasses on the detail of the plan. It does not change status, which only looks at the courses.",
+            "example": 1,
+            "minimum": 0,
+            "type": "integer"
+          },
           "contents": {
             "description": "The contents of the plan, in their order.",
             "example": [
@@ -4325,6 +4331,7 @@
           "expectedDurationMinutes",
           "materialUrl",
           "courseCount",
+          "classCount",
           "status",
           "archivedAt",
           "updatedAt"

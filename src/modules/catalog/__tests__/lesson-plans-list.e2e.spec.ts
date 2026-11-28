@@ -43,6 +43,7 @@ interface ListItem {
   expectedDurationMinutes: number;
   materialUrl: string | null;
   courseCount: number;
+  classCount: number;
   status: string;
   archivedAt: string | null;
   updatedAt: string;
@@ -195,6 +196,8 @@ describe("GET /lesson-plans (listLessonPlans, GUS-95) (e2e)", () => {
       expectedDurationMinutes: 90,
       materialUrl: null,
       courseCount: 2,
+      // This suite loads only the catalog: no reader of the lessons plugs in the port (GUS-175).
+      classCount: 0,
       status: "in_use",
       archivedAt: null,
     });

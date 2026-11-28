@@ -8,6 +8,7 @@ import { CourseLessonPlan } from "../entities/course-lesson-plan.entity";
 import { Course } from "../entities/course.entity";
 import { LessonPlan } from "../entities/lesson-plan.entity";
 import { LessonPlanListSort, LessonPlanUsageFilter } from "../enums/lesson-plan-list.enums";
+import { LessonPlanClassesRegistry } from "./lesson-plan-classes.registry";
 import {
   groupContents,
   LessonPlanContentRow,
@@ -22,17 +23,25 @@ const CONTENT_SUGGESTIONS_LIMIT = 20;
  * The list of lesson plans of the catalog (GUS-95): the screen Planos de aula and the picker of the
  * sequence of a course, which sends `excludeCourseId`.
  *
- * Two queries per page, whatever its size: the page itself, with the number of courses of each
- * plan added up in the same query, and then the contents of the plans of the page with one `IN`.
+ * A fixed number of queries per page, whatever its size, and never one per plan: the page itself,
+ * with the number of courses of each plan added up in the same query (and its total), the contents
+ * of the plans of the page with one `IN` and, through the port of the lessons
+ * (`LessonPlanClassesRegistry`, GUS-175), the live classes and one aggregated count of the classes
+ * of each plan of the page. An empty page asks for neither the contents nor the classes' count.
  */
 @Injectable()
 export class LessonPlanListService {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly lessonPlanClasses: LessonPlanClassesRegistry,
+  ) {}
 
   /**
    * Filters combine with each other and with `search` (title, ignoring case and accents, GUS-115).
    * `courseCount` counts as the sequence and the detail of a plan count it: archived courses count,
-   * deleted ones and deleted links do not.
+   * deleted ones and deleted links do not. `classCount` is the number of classes that already used
+   * the plan (the length of `usedInClasses` of its detail), 0 when none did or when the module of
+   * the lessons is not loaded. Neither the filters nor `status` look at it: they are about courses.
    */
   async list(query: ListLessonPlansQueryDto): Promise<PaginatedResult<LessonPlanListItemDto>> {
     const { page, limit } = normalizePagination(query);
@@ -47,10 +56,17 @@ export class LessonPlanListService {
       builder.clone().getCount(),
     ]);
 
-    const contents = groupContents(await this.readContents(rows.map((row) => row.id)));
+    const planIds = rows.map((row) => row.id);
+    const [contentRows, classCounts] = await Promise.all([
+      this.readContents(planIds),
+      this.lessonPlanClasses.countClassesByPlan(planIds),
+    ]);
+    const contents = groupContents(contentRows);
 
     return {
-      data: rows.map((row) => toLessonPlanListItem(row, contents.get(row.id) ?? [])),
+      data: rows.map((row) =>
+        toLessonPlanListItem(row, contents.get(row.id) ?? [], classCounts.get(row.id) ?? 0),
+      ),
       total,
       page,
       limit,
