@@ -7991,6 +7991,68 @@
         },
         "type": "object"
       },
+      "UpdateMyProfileDto": {
+        "description": "Every field is optional: omit to keep. Null clears address, city and state; every other field is never null. Name, RA, CPF, birth date, department, main function, join date, volunteer term, access profile and participation are not edited here: the whitelist drops them.",
+        "properties": {
+          "address": {
+            "example": "Rua das Acácias, 120, apto 42",
+            "maxLength": 200,
+            "nullable": true,
+            "type": "string"
+          },
+          "city": {
+            "example": "São Paulo",
+            "maxLength": 100,
+            "nullable": true,
+            "type": "string"
+          },
+          "className": {
+            "description": "Class (turma) at the university.",
+            "example": "SI-2024-N",
+            "maxLength": 50,
+            "type": "string"
+          },
+          "course": {
+            "example": "Sistemas de Informação",
+            "maxLength": 100,
+            "type": "string"
+          },
+          "institutionalEmail": {
+            "description": "Trimmed and lower-cased.",
+            "example": "ana.torres@example.edu",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "personalEmail": {
+            "description": "Trimmed and lower-cased. Stored as the e-mail of the person. Unique among people.",
+            "example": "ana.torres@example.com",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "phone": {
+            "description": "Formatting is stripped; stored as 10 to 13 digits (DDD, optional country code).",
+            "example": "(11) 98181-3030",
+            "type": "string"
+          },
+          "semester": {
+            "example": 7,
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "state": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BrazilianState"
+              }
+            ],
+            "description": "Federative unit (UF). Upper-cased.",
+            "example": "SP",
+            "nullable": true
+          }
+        },
+        "type": "object"
+      },
       "UpdateStudentDto": {
         "properties": {
           "accessibilityNeed": {
@@ -17100,6 +17162,95 @@
               }
             },
             "description": ""
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "people"
+        ]
+      },
+      "patch": {
+        "operationId": "updateMyProfile",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMyProfileDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyProfileResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "VALIDATION_FAILED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "NO_MEMBER_PROFILE | REGISTRATION_NOT_APPROVED | MEMBER_INACTIVE | EMAIL_ALREADY_IN_USE"
           },
           "500": {
             "content": {

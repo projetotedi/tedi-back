@@ -1,5 +1,5 @@
 import "reflect-metadata";
-import { HttpException, Logger } from "@nestjs/common";
+import { HttpException, Logger, UnauthorizedException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { DataSource, EntityManager, QueryFailedError } from "typeorm";
 import { Clock } from "@shared/dates/clock";
@@ -13,6 +13,7 @@ import {
 import { Permission } from "@shared/permissions/permission.enum";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { UpdateMemberDto } from "../dto/update-member.dto";
+import { UpdateMyProfileDto } from "../dto/update-my-profile.dto";
 import { Department } from "../entities/department.entity";
 import { MemberProfile } from "../entities/member-profile.entity";
 import { Person } from "../entities/person.entity";
@@ -2251,6 +2252,451 @@ describe("MembersService", () => {
       expect(JSON.stringify(record)).not.toContain(NEW_CPF);
       expect(departmentRepository.findOne).toHaveBeenCalledWith({ where: { id: DEPARTMENT_ID } });
       expect(personRepository.findOne).toHaveBeenCalledWith({ where: { id: ACTOR_ID } });
+    });
+  });
+
+  describe("updateOwnMemberData()", () => {
+    const OWN_EDIT = {
+      personalEmail: "ana@example.org",
+      phone: "41999990000",
+      address: "Rua das Araucárias, 10",
+      city: "Curitiba",
+      state: "PR",
+      institutionalEmail: "ana@utfpr.edu.br",
+      course: "Engenharia de Software",
+      semester: 8,
+      className: "ES-2025",
+    };
+    const NEW_PERSONAL_VALUES = [
+      "ana@example.org",
+      "41999990000",
+      "Rua das Araucárias",
+      "Curitiba",
+      "ana@utfpr.edu.br",
+      "Engenharia de Software",
+      "ES-2025",
+    ];
+
+    /** The body as the ValidationPipe hands it over: an instance, already validated. */
+    function body(values: Partial<UpdateMyProfileDto>): UpdateMyProfileDto {
+      return Object.assign(new UpdateMyProfileDto(), values);
+    }
+
+    function approvedProfile(overrides: Partial<MemberProfile> = {}): MemberProfile {
+      return buildProfile({
+        registrationStatus: MemberRegistrationStatus.APPROVED,
+        mainFunction: "Monitora de informática",
+        joinedAt: "2026-03-01",
+        reviewedById: ACTOR_ID,
+        ...overrides,
+      });
+    }
+
+    beforeEach(() => {
+      state.personById = buildPerson({ role: Role.MEMBER, accessEnabled: true });
+      state.profile = approvedProfile();
+    });
+
+    it("throws 401 UNAUTHORIZED when the person no longer exists or has no role, never a 404 nor a 409, and writes nothing", async () => {
+      const lostSessions: Array<[Person | null, MemberProfile | null]> = [
+        [null, null],
+        [buildPerson({ role: null, accessEnabled: false }), null],
+        [
+          buildPerson({ role: null, accessEnabled: false }),
+          buildProfile({ registrationStatus: MemberRegistrationStatus.PENDING }),
+        ],
+        [
+          buildPerson({ role: null, accessEnabled: false }),
+          buildProfile({ registrationStatus: MemberRegistrationStatus.REJECTED }),
+        ],
+      ];
+
+      for (const [person, profile] of lostSessions) {
+        state.personById = person;
+        state.profile = profile;
+
+        const failure = await httpFailure(
+          service.updateOwnMemberData(PERSON_ID, body({ phone: "41999990000" })),
+        );
+
+        expect(failure).toBeInstanceOf(UnauthorizedException);
+        expect(failure.getStatus()).toBe(401);
+      }
+      expect(manager.save).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("locks Person and then the profile, in the default isolation, before any write", async () => {
+      await service.updateOwnMemberData(
+        PERSON_ID,
+        body({ phone: "41999990000", course: "Engenharia de Software" }),
+      );
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(dataSource.transaction.mock.calls[0]).toHaveLength(1);
+      const locked = manager.findOne.mock.calls
+        .filter((call) => call[1]?.lock?.mode === "pessimistic_write")
+        .map((call) => [call[0], call[1].where]);
+      expect(locked).toEqual([
+        [Person, { id: PERSON_ID }],
+        [MemberProfile, { personId: PERSON_ID }],
+      ]);
+      const lastLock = Math.max(...manager.findOne.mock.invocationCallOrder);
+      expect(Math.min(...manager.save.mock.invocationCallOrder)).toBeGreaterThan(lastLock);
+    });
+
+    it("throws 409 NO_MEMBER_PROFILE for a person with role and no member profile (coordination, superadmin), without creating one", async () => {
+      for (const role of [Role.SUPERADMIN, Role.COORDINATOR]) {
+        state.personById = buildPerson({ role, accessEnabled: true });
+        state.profile = null;
+
+        const failure = await httpFailure(
+          service.updateOwnMemberData(PERSON_ID, body({ phone: "41999990000" })),
+        );
+
+        expect(failure.getStatus()).toBe(409);
+        expect(failure.getResponse()).toEqual({
+          error: "NO_MEMBER_PROFILE",
+          message: "This person has no member profile.",
+        });
+      }
+      expect(manager.create).not.toHaveBeenCalled();
+      expect(manager.save).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("throws 409 REGISTRATION_NOT_APPROVED for a pending and for a rejected registration, before MEMBER_INACTIVE", async () => {
+      for (const registrationStatus of [
+        MemberRegistrationStatus.PENDING,
+        MemberRegistrationStatus.REJECTED,
+      ]) {
+        for (const left of [{}, { status: MemberStatus.INACTIVE, exitDate: "2026-08-01" }]) {
+          state.personById = buildPerson({ role: Role.MEMBER, accessEnabled: true });
+          state.profile = buildProfile({ registrationStatus, ...left });
+
+          const failure = await httpFailure(
+            service.updateOwnMemberData(PERSON_ID, body({ phone: "41999990000" })),
+          );
+
+          expect(failure.getStatus()).toBe(409);
+          expect(failure.getResponse()).toEqual({
+            error: "REGISTRATION_NOT_APPROVED",
+            message: "Only members with an approved registration can be edited.",
+          });
+        }
+      }
+      expect(manager.save).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("throws 409 MEMBER_INACTIVE for an inactive member whose access is still enabled, even with an empty body", async () => {
+      state.personById = buildPerson({ role: Role.MEMBER, accessEnabled: true });
+      state.profile = approvedProfile({
+        status: MemberStatus.INACTIVE,
+        exitDate: "2026-08-01",
+        exitReason: "Mudou de cidade.",
+      });
+
+      for (const dto of [body({ phone: "41999990000" }), body({})]) {
+        const failure = await httpFailure(service.updateOwnMemberData(PERSON_ID, dto));
+
+        expect(failure.getStatus()).toBe(409);
+        expect(failure.getResponse()).toEqual({
+          error: "MEMBER_INACTIVE",
+          message: "The member is inactive.",
+        });
+      }
+      expect(state.personById).toMatchObject({ phone: "11981813030" });
+      expect(manager.save).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("writes the e-mail and the phone on the Person and the other seven fields on the profile, in one transaction, and keeps everything else", async () => {
+      await expect(service.updateOwnMemberData(PERSON_ID, body(OWN_EDIT))).resolves.toBeUndefined();
+
+      expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+      expect(savedOf(Person)).toHaveLength(1);
+      expect(savedOf(Person)[0]).toMatchObject({
+        id: PERSON_ID,
+        email: "ana@example.org",
+        phone: "41999990000",
+        name: "Ana Torres",
+        ra: "a2210001",
+        birthDate: "1999-07-22",
+        role: Role.MEMBER,
+        accessEnabled: true,
+      });
+      expect(savedOf(MemberProfile)).toHaveLength(1);
+      expect(savedOf(MemberProfile)[0]).toMatchObject({
+        personId: PERSON_ID,
+        address: "Rua das Araucárias, 10",
+        city: "Curitiba",
+        state: "PR",
+        institutionalEmail: "ana@utfpr.edu.br",
+        course: "Engenharia de Software",
+        semester: 8,
+        className: "ES-2025",
+        cpf: "52998224725",
+        departmentId: DEPARTMENT_ID,
+        mainFunction: "Monitora de informática",
+        joinedAt: "2026-03-01",
+        volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
+        registrationStatus: MemberRegistrationStatus.APPROVED,
+        status: MemberStatus.ACTIVE,
+        reviewedById: ACTOR_ID,
+      });
+      // The caller reads the record back: nothing is read here after the write.
+      expect(dataSource.getRepository).not.toHaveBeenCalled();
+    });
+
+    it("keeps omitted fields and clears address, city and state with null", async () => {
+      await service.updateOwnMemberData(
+        PERSON_ID,
+        body({ address: null, city: null, state: null }),
+      );
+
+      expect(savedOf(MemberProfile)[0]).toMatchObject({
+        address: null,
+        city: null,
+        state: null,
+        institutionalEmail: "ana.torres@example.edu",
+        course: "Sistemas de Informação",
+        semester: 7,
+        className: "SI-2024-N",
+      });
+      expect(savedOf(Person)).toEqual([]);
+      expect(state.personById).toMatchObject({
+        email: "ana.torres@example.com",
+        phone: "11981813030",
+      });
+    });
+
+    it("saves only the entity that changed", async () => {
+      await service.updateOwnMemberData(PERSON_ID, body({ phone: "41999990000" }));
+      expect(savedOf(Person)).toHaveLength(1);
+      expect(savedOf(MemberProfile)).toEqual([]);
+
+      manager.save.mockClear();
+      await service.updateOwnMemberData(PERSON_ID, body({ address: "Rua das Araucárias, 10" }));
+      expect(savedOf(Person)).toEqual([]);
+      expect(savedOf(MemberProfile)).toHaveLength(1);
+    });
+
+    it("answers without writing nor emitting for an empty body or values equal to the stored ones", async () => {
+      for (const dto of [
+        body({}),
+        body({
+          personalEmail: "ana.torres@example.com",
+          phone: "11981813030",
+          address: "Rua das Acácias, 120, apto 42",
+          city: "São Paulo",
+          state: "SP",
+          institutionalEmail: "ana.torres@example.edu",
+          course: "Sistemas de Informação",
+          semester: 7,
+          className: "SI-2024-N",
+        }),
+      ]) {
+        await expect(service.updateOwnMemberData(PERSON_ID, dto)).resolves.toBeUndefined();
+      }
+      expect(manager.save).not.toHaveBeenCalled();
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("does not apply an administrative field that got into the body without the whitelist", async () => {
+      const smuggled = Object.assign(new UpdateMyProfileDto(), {
+        phone: "41999990000",
+        name: "Outra Pessoa",
+        ra: "a2219999",
+        cpf: "11144477735",
+        birthDate: "1998-01-15",
+        email: "outra@example.com",
+        departmentId: OTHER_DEPARTMENT_ID,
+        mainFunction: "Professora",
+        joinedAt: "2026-02-01",
+        volunteerTermUrl: "https://drive.google.com/file/d/novo/view",
+        role: Role.COORDINATOR,
+        accessEnabled: false,
+        status: MemberStatus.INACTIVE,
+        registrationStatus: MemberRegistrationStatus.PENDING,
+      });
+
+      await service.updateOwnMemberData(PERSON_ID, smuggled);
+
+      expect(savedOf(Person)).toHaveLength(1);
+      expect(savedOf(MemberProfile)).toEqual([]);
+      expect(state.personById).toMatchObject({
+        phone: "41999990000",
+        name: "Ana Torres",
+        ra: "a2210001",
+        email: "ana.torres@example.com",
+        birthDate: "1999-07-22",
+        role: Role.MEMBER,
+        accessEnabled: true,
+      });
+      expect(state.profile).toMatchObject({
+        cpf: "52998224725",
+        departmentId: DEPARTMENT_ID,
+        mainFunction: "Monitora de informática",
+        joinedAt: "2026-03-01",
+        volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
+        status: MemberStatus.ACTIVE,
+        registrationStatus: MemberRegistrationStatus.APPROVED,
+      });
+      expect(emittedEvents()[0].after).toStrictEqual({ changedFields: ["phone"] });
+    });
+
+    it("never asks the PermissionPolicy: the own scope holds by construction", async () => {
+      const assertCan = jest.spyOn(policy, "assertCan");
+      const can = jest.spyOn(policy, "can");
+
+      await service.updateOwnMemberData(PERSON_ID, body(OWN_EDIT));
+
+      expect(assertCan).not.toHaveBeenCalled();
+      expect(can).not.toHaveBeenCalled();
+    });
+
+    it("maps uq_people_email to 409 EMAIL_ALREADY_IN_USE with details on personalEmail, and emits nothing", async () => {
+      manager.save.mockRejectedValueOnce(uniqueViolation("uq_people_email"));
+
+      const failure = await httpFailure(
+        service.updateOwnMemberData(
+          PERSON_ID,
+          body({ personalEmail: "membro2@example.com", course: "Engenharia" }),
+        ),
+      );
+
+      expect(failure.getStatus()).toBe(409);
+      expect(failure.getResponse()).toEqual({
+        error: "EMAIL_ALREADY_IN_USE",
+        message: "Email already in use.",
+        details: [{ field: "personalEmail", message: "personalEmail is already in use" }],
+      });
+      const serialized = JSON.stringify(failure.getResponse());
+      expect(serialized).not.toContain("a2210001");
+      expect(serialized).not.toContain("membro2@example.com");
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("keeps any other database error as it is", async () => {
+      const connectionLost = new Error("connection lost");
+      manager.save.mockRejectedValueOnce(connectionLost);
+      await expect(
+        service.updateOwnMemberData(PERSON_ID, body({ phone: "41999990000" })),
+      ).rejects.toBe(connectionLost);
+
+      state.personById = buildPerson({ role: Role.MEMBER, accessEnabled: true });
+      const otherConstraint = uniqueViolation("uq_something_else");
+      manager.save.mockRejectedValueOnce(otherConstraint);
+      await expect(
+        service.updateOwnMemberData(PERSON_ID, body({ phone: "41999990000" })),
+      ).rejects.toBe(otherConstraint);
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("emits one MEMBER_UPDATED after the commit: the actor is the target, before is empty and after is only changedFields, with no personal value", async () => {
+      const order: string[] = [];
+      dataSource.transaction.mockImplementation(async (...args: unknown[]) => {
+        const result = await runTransaction(args);
+        order.push("commit");
+        return result;
+      });
+      eventEmitter.emit.mockImplementation(() => order.push("emit"));
+
+      await service.updateOwnMemberData(PERSON_ID, body(OWN_EDIT));
+
+      expect(order).toEqual(["commit", "emit"]);
+      expect(eventEmitter.emit).toHaveBeenCalledTimes(1);
+      expect(eventEmitter.emit.mock.calls[0][0]).toBe(AUDITABLE_ACTION_EVENT);
+      const [event] = emittedEvents();
+      expect(event).toMatchObject({
+        actorId: PERSON_ID,
+        action: AuditableAction.MEMBER_UPDATED,
+        targetType: "member",
+        targetId: PERSON_ID,
+        occurredAt: NOW,
+      });
+      expect(event.actorId).toBe(event.targetId);
+      expect(event.before).toStrictEqual({});
+      expect(event.after).toStrictEqual({
+        changedFields: [
+          "email",
+          "phone",
+          "address",
+          "city",
+          "state",
+          "institutionalEmail",
+          "course",
+          "semester",
+          "className",
+        ],
+      });
+      const serialized = JSON.stringify(event);
+      expectNoSensitiveValue(serialized);
+      for (const value of NEW_PERSONAL_VALUES) {
+        expect(serialized).not.toContain(value);
+      }
+    });
+
+    it("names in changedFields only what changed, the personal e-mail as email", async () => {
+      await service.updateOwnMemberData(
+        PERSON_ID,
+        body({ personalEmail: "ana@example.org", phone: "11981813030", semester: 8 }),
+      );
+
+      expect(emittedEvents()).toHaveLength(1);
+      expect(emittedEvents()[0].after).toStrictEqual({ changedFields: ["email", "semester"] });
+    });
+
+    it("does not emit when the transaction fails", async () => {
+      manager.save.mockRejectedValueOnce(new Error("could not serialize access"));
+
+      await expect(
+        service.updateOwnMemberData(PERSON_ID, body({ phone: "41999990000" })),
+      ).rejects.toThrow("could not serialize access");
+
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it("never logs the personal data, and the errors carry no value", async () => {
+      const spies = [
+        jest.spyOn(Logger.prototype, "log"),
+        jest.spyOn(Logger.prototype, "error"),
+        jest.spyOn(Logger.prototype, "warn"),
+        jest.spyOn(Logger.prototype, "debug"),
+        jest.spyOn(Logger.prototype, "verbose"),
+        jest.spyOn(console, "log"),
+        jest.spyOn(console, "error"),
+        jest.spyOn(console, "warn"),
+      ].map((spy) => spy.mockImplementation(() => undefined));
+
+      try {
+        await service.updateOwnMemberData(PERSON_ID, body(OWN_EDIT));
+
+        // The write above changed the entities of `state`: start the failing paths from new ones.
+        state.personById = buildPerson({ role: Role.MEMBER, accessEnabled: true });
+        state.profile = approvedProfile();
+        manager.save.mockRejectedValueOnce(uniqueViolation("uq_people_email"));
+        const duplicated = await httpFailure(
+          service.updateOwnMemberData(PERSON_ID, body({ personalEmail: "membro2@example.com" })),
+        );
+        expectNoSensitiveValue(JSON.stringify(duplicated));
+
+        state.profile = null;
+        const noProfile = await httpFailure(
+          service.updateOwnMemberData(PERSON_ID, body({ phone: "41999990000" })),
+        );
+        expectNoSensitiveValue(JSON.stringify(noProfile));
+
+        for (const spy of spies) {
+          expectNoSensitiveValue(JSON.stringify(spy.mock.calls));
+          for (const value of NEW_PERSONAL_VALUES) {
+            expect(JSON.stringify(spy.mock.calls)).not.toContain(value);
+          }
+        }
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
     });
   });
 

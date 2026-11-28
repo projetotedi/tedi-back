@@ -1,12 +1,14 @@
 import "reflect-metadata";
-import { UnauthorizedException } from "@nestjs/common";
+import { HttpException, UnauthorizedException } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getRepositoryToken } from "@nestjs/typeorm";
 import { Role } from "@shared/enums/role.enum";
+import { UpdateMyProfileDto } from "../dto/update-my-profile.dto";
 import { Department } from "../entities/department.entity";
 import { MemberProfile } from "../entities/member-profile.entity";
 import { Person } from "../entities/person.entity";
 import { MemberRegistrationStatus } from "../enums/member-registration-status.enum";
+import { MembersService } from "../services/members.service";
 import { MyProfileService } from "../services/my-profile.service";
 
 const CREATED_AT = new Date("2026-09-01T12:00:00.000Z");
@@ -94,12 +96,14 @@ describe("MyProfileService", () => {
   const people = { findOne: jest.fn() };
   const profiles = { findOne: jest.fn() };
   const departments = { findOne: jest.fn() };
+  const members = { updateOwnMemberData: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
     people.findOne.mockResolvedValue(buildPerson());
     profiles.findOne.mockResolvedValue(buildProfile());
     departments.findOne.mockResolvedValue(buildDepartment());
+    members.updateOwnMemberData.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -107,6 +111,7 @@ describe("MyProfileService", () => {
         { provide: getRepositoryToken(Person), useValue: people },
         { provide: getRepositoryToken(MemberProfile), useValue: profiles },
         { provide: getRepositoryToken(Department), useValue: departments },
+        { provide: MembersService, useValue: members },
       ],
     }).compile();
 
@@ -193,6 +198,75 @@ describe("MyProfileService", () => {
 
       await expect(service.getMyProfile(PERSON_ID)).rejects.toBeInstanceOf(UnauthorizedException);
 
+      expect(profiles.findOne).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("updateMyProfile", () => {
+    const dto = Object.assign(new UpdateMyProfileDto(), {
+      phone: "41999990000",
+      address: null,
+    });
+
+    it("delegates the write to MembersService, once, with the id of the person and the body as they came", async () => {
+      await service.updateMyProfile(PERSON_ID, dto);
+
+      expect(members.updateOwnMemberData).toHaveBeenCalledTimes(1);
+      expect(members.updateOwnMemberData).toHaveBeenCalledWith(PERSON_ID, dto);
+      expect(members.updateOwnMemberData.mock.calls[0][1]).toBe(dto);
+    });
+
+    it("answers the profile as getMyProfile reads it AFTER the write, never the one from before", async () => {
+      const order: string[] = [];
+      members.updateOwnMemberData.mockImplementation(async () => {
+        order.push("write");
+      });
+      people.findOne.mockImplementation(async () => {
+        order.push("read");
+        return buildPerson({ phone: "41999990000" });
+      });
+      profiles.findOne.mockResolvedValue(buildProfile({ address: null }));
+
+      const result = await service.updateMyProfile(PERSON_ID, dto);
+
+      expect(order).toEqual(["write", "read"]);
+      expect(result).toMatchObject({
+        name: "Ana Torres",
+        phone: "41999990000",
+        address: null,
+        course: "Sistemas de Informação",
+        cpfMasked: "***.***.247-25",
+      });
+      expect(JSON.stringify(result)).not.toContain("52998224725");
+      expect(result).toStrictEqual(await service.getMyProfile(PERSON_ID));
+      // The read of the answer is the one of GET /members/me: the same three lookups of the person.
+      expect(people.findOne).toHaveBeenNthCalledWith(1, { where: { id: PERSON_ID } });
+      expect(profiles.findOne).toHaveBeenNthCalledWith(1, { where: { personId: PERSON_ID } });
+      expect(departments.findOne).toHaveBeenNthCalledWith(1, { where: { id: DEPARTMENT_ID } });
+    });
+
+    it("propagates the rejection of the write as it is and reads nothing", async () => {
+      const inactive = new HttpException(
+        { error: "MEMBER_INACTIVE", message: "The member is inactive." },
+        409,
+      );
+      members.updateOwnMemberData.mockRejectedValue(inactive);
+
+      await expect(service.updateMyProfile(PERSON_ID, dto)).rejects.toBe(inactive);
+
+      expect(people.findOne).not.toHaveBeenCalled();
+      expect(profiles.findOne).not.toHaveBeenCalled();
+      expect(departments.findOne).not.toHaveBeenCalled();
+    });
+
+    it("throws 401 UNAUTHORIZED when the person is gone by the time of the read that follows the write", async () => {
+      people.findOne.mockResolvedValue(null);
+
+      await expect(service.updateMyProfile(PERSON_ID, dto)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+
+      expect(members.updateOwnMemberData).toHaveBeenCalledTimes(1);
       expect(profiles.findOne).not.toHaveBeenCalled();
     });
   });

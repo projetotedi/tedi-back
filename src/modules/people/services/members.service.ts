@@ -1,4 +1,4 @@
-import { HttpException, Injectable } from "@nestjs/common";
+import { HttpException, Injectable, UnauthorizedException } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { isUUID } from "class-validator";
 import { DataSource, EntityManager, In, QueryFailedError, SelectQueryBuilder } from "typeorm";
@@ -27,6 +27,7 @@ import { MemberListItemResponseDto } from "../dto/member-list-item.response.dto"
 import { MemberRefDto } from "../dto/member-ref.response.dto";
 import { RejectMemberRegistrationDto } from "../dto/reject-member-registration.dto";
 import { UpdateMemberDto } from "../dto/update-member.dto";
+import { UpdateMyProfileDto } from "../dto/update-my-profile.dto";
 import { Department } from "../entities/department.entity";
 import { MemberProfile } from "../entities/member-profile.entity";
 import { Person } from "../entities/person.entity";
@@ -34,7 +35,7 @@ import { MemberRegistrationStatus } from "../enums/member-registration-status.en
 import { MemberStatus } from "../enums/member-status.enum";
 import { DepartmentsService } from "./departments.service";
 import { buildMemberEvent } from "./member-audit";
-import { applyMemberEdit, MemberChanges } from "./member-changes";
+import { applyMemberEdit, MemberChanges, toOwnMemberEdit } from "./member-changes";
 import { toMemberDetail } from "./member-detail.mapper";
 import {
   toMemberRegistrationListItem,
@@ -206,7 +207,8 @@ function departmentNotFound(): HttpException {
 
 /**
  * The one place that builds the 409 MEMBER_INACTIVE: a write that needs an active member answers
- * it for an inactive one (a second deactivation, and the edit of the member record, GUS-146).
+ * it for an inactive one (a second deactivation, the edit of the member record, GUS-146, and the
+ * edit of the own data, GUS-176).
  */
 export function memberInactive(): HttpException {
   return new HttpException({ error: "MEMBER_INACTIVE", message: "The member is inactive." }, 409);
@@ -294,7 +296,7 @@ function isActiveMember(
 /**
  * Member registration and its validation by coordination (GUS-91, RN-08, RF-004, RF-011), the
  * member record that reads it back (GUS-144), the deactivation and reactivation of a member
- * (GUS-147) and the edit of the member record (GUS-146).
+ * (GUS-147), the edit of the member record (GUS-146) and the edit of the own data (GUS-176).
  *
  * The registration is born from an access invite (submitFromInvite, called by the invites in
  * the transaction of the accept) as PENDING with no access: Person.role stays null and
@@ -681,6 +683,78 @@ export class MembersService {
     }
 
     return this.toMemberRecord(updated.person, updated.profile);
+  }
+
+  /**
+   * Edits the own data of the person of the session (GUS-176, "Meu perfil"): the nine fields of
+   * UpdateMyProfileDto, the personal e-mail and the phone on the Person and the rest on her member
+   * profile, in ONE transaction with both rows locked (Person first, the order of updateMember).
+   * Omitted keeps; null clears only address, city and state (the DTO refuses it elsewhere). It is
+   * the editor of updateMember (applyMemberEdit) fed by toOwnMemberEdit, so nothing outside the
+   * nine fields reaches the entities. The caller reads the profile back.
+   *
+   * The "own" scope holds by construction: the only id is the one of the session (the controller
+   * passes `@CurrentUser().id`; the route has no path param), so there is no id of a third party
+   * to check, no PermissionPolicy and no OWN_ACCOUNT: editing the own contact and academic data
+   * changes neither role, access nor participation.
+   *
+   * Order, inside the transaction (it does not use loadMemberForUpdate: a missing person is a lost
+   * session here, not a 404): 401 UNAUTHORIZED when the Person no longer exists or has no role (the
+   * second line: the guard already rejects them), then, after locking the profile too, 409
+   * NO_MEMBER_PROFILE (the seeded admin and the coordinators without a profile; it is not created
+   * on the spot), 409 REGISTRATION_NOT_APPROVED and 409 MEMBER_INACTIVE, even with an empty body.
+   * On the save, the unique index of the personal e-mail answers 409 EMAIL_ALREADY_IN_USE with
+   * `details` on `personalEmail`, soft-deleted people included, and nothing is written. The RA is
+   * not editable here, so `uq_people_ra` is out of reach.
+   *
+   * Emits MEMBER_UPDATED after the commit, only when a value changed: the actor is the target (the
+   * member edits herself) and, since none of the nine fields is allow-listed, the payload is only
+   * `changedFields`. Personal data: this service has no Logger, and neither the errors nor the
+   * event carry a value.
+   */
+  async updateOwnMemberData(personId: string, dto: UpdateMyProfileDto): Promise<void> {
+    let updated: { person: Person; changes: MemberChanges };
+    try {
+      updated = await this.dataSource.transaction(async (manager) => {
+        // Lock order everywhere: Person first, then MemberProfile.
+        const person = await manager.findOne(Person, {
+          where: { id: personId },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (person === null || person.role === null) throw new UnauthorizedException();
+
+        const profile = await manager.findOne(MemberProfile, {
+          where: { personId },
+          lock: { mode: "pessimistic_write" },
+        });
+        if (profile === null) throw noMemberProfile();
+        if (profile.registrationStatus !== MemberRegistrationStatus.APPROVED) {
+          throw registrationNotApproved("edited");
+        }
+        if (profile.status === MemberStatus.INACTIVE) throw memberInactive();
+
+        const edit = applyMemberEdit(person, profile, toOwnMemberEdit(dto));
+        if (edit.personChanged) await manager.save(Person, person);
+        if (edit.profileChanged) await manager.save(MemberProfile, profile);
+        return { person, changes: edit.changes };
+      });
+    } catch (error) {
+      throw this.mapUniqueViolation(error, { ra: "ra", email: "personalEmail" });
+    }
+
+    const { person, changes } = updated;
+    if (changes.fields.length > 0) {
+      this.emit(
+        buildMemberEvent(
+          AuditableAction.MEMBER_UPDATED,
+          person.id,
+          person.id,
+          changes.before,
+          { ...changes.after, changedFields: changes.fields },
+          this.clock.now(),
+        ),
+      );
+    }
   }
 
   /**

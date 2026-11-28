@@ -1,4 +1,5 @@
 import { UpdateMemberDto } from "../dto/update-member.dto";
+import { UpdateMyProfileDto } from "../dto/update-my-profile.dto";
 import { MemberProfile } from "../entities/member-profile.entity";
 import { Person } from "../entities/person.entity";
 
@@ -19,11 +20,29 @@ export interface AppliedMemberEdit {
 }
 
 /**
- * Applies PATCH /members/:id onto the Person and the MemberProfile of the member: each field that
- * was sent (not undefined) and differs from the stored value is copied, with its old and new
- * values. The body, the entities and the member record use the same names. Every field is applied:
- * the list is evaluated whole, never short-circuited, or a change after the first one would be
- * lost. The caller saves only the entity that changed.
+ * What the member edits in her own data (GUS-176): the nine fields of "Meu perfil", named as the
+ * editor of PATCH /members/:id names them (the personal e-mail is `email` there).
+ */
+export type OwnMemberEdit = Pick<
+  UpdateMemberDto,
+  | "email"
+  | "phone"
+  | "address"
+  | "city"
+  | "state"
+  | "institutionalEmail"
+  | "course"
+  | "semester"
+  | "className"
+>;
+
+/**
+ * Applies PATCH /members/:id onto the Person and the MemberProfile of the member (and, through
+ * toOwnMemberEdit, PATCH /members/me): each field that was sent (not undefined) and differs from
+ * the stored value is copied, with its old and new values. The body, the entities and the member
+ * record use the same names. Every field is applied: the list is evaluated whole, never
+ * short-circuited, or a change after the first one would be lost. The caller saves only the entity
+ * that changed.
  */
 export function applyMemberEdit(
   person: Person,
@@ -53,6 +72,29 @@ export function applyMemberEdit(
     applyChange(profile, "volunteerTermUrl", dto.volunteerTermUrl, changes),
   ].includes(true);
   return { changes, personChanged, profileChanged };
+}
+
+/**
+ * Projects the body of PATCH /members/me onto the nine fields of the own edit, for applyMemberEdit.
+ * `personalEmail` becomes `email`; an omitted field stays undefined, so the stored value is kept.
+ *
+ * The second barrier: the global ValidationPipe already drops every key outside UpdateMyProfileDto
+ * (whitelist), and this literal names the nine fields one by one, so even a body that got through
+ * without the whitelist never takes a department, a function, a join date, a CPF, the name, the RA
+ * nor the access to the entity.
+ */
+export function toOwnMemberEdit(dto: UpdateMyProfileDto): OwnMemberEdit {
+  return {
+    email: dto.personalEmail,
+    phone: dto.phone,
+    address: dto.address,
+    city: dto.city,
+    state: dto.state,
+    institutionalEmail: dto.institutionalEmail,
+    course: dto.course,
+    semester: dto.semester,
+    className: dto.className,
+  };
 }
 
 /** Copies `next` into `entity[field]` when it was sent and differs, recording the change. */
