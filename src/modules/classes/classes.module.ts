@@ -14,6 +14,7 @@ import { SchoolClass } from "./entities/class.entity";
 import { Edition } from "./entities/edition.entity";
 import { Enrollment } from "./entities/enrollment.entity";
 import { ClassDetailService } from "./services/class-detail.service";
+import { ClassLessonsRegistry } from "./services/class-lessons.registry";
 import { ClassListService } from "./services/class-list.service";
 import { ClassesService } from "./services/classes.service";
 import { CourseClassesService } from "./services/course-classes.service";
@@ -67,16 +68,23 @@ import { EnrollmentsService } from "./services/enrollments.service";
     EnrollmentListingService,
     EnrollmentRosterService,
     EnrollmentAttendanceRegistry,
+    ClassLessonsRegistry,
     Clock,
   ],
-  // lessons reads the class (period, archived) through ClassesService.getClassSummary (GUS-151) and
+  // lessons reads the class (period, archived) through ClassesService.getClassSummary (GUS-151),
   // the classes of its list and calendar (code, course, color slot) through
-  // ClassesService.listClassRefs (GUS-153).
+  // ClassesService.listClassRefs (GUS-153), and plugs the count of lessons outside a shortened
+  // period into ClassLessonsRegistry (GUS-195).
   // attendance (GUS-166): the class of a lesson FOR SHARE (ClassesService.getClassSummary), who the
   // roll call of a lesson is made of (EnrollmentRosterService) and the port where it plugs in the
   // reader of the attendance of the enrollments (EnrollmentAttendanceRegistry: the attendance rate
   // of the list and of the history, and "has attendance" before a removal). The arrow stays
   // attendance -> classes.
-  exports: [ClassesService, EnrollmentRosterService, EnrollmentAttendanceRegistry],
+  exports: [
+    ClassesService,
+    EnrollmentRosterService,
+    EnrollmentAttendanceRegistry,
+    ClassLessonsRegistry,
+  ],
 })
 export class ClassesModule {}

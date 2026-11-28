@@ -26,6 +26,7 @@ import {
   courseChangeNotAllowed,
   courseNotFoundInBody,
 } from "./class-course.errors";
+import { ClassLessonsRegistry } from "./class-lessons.registry";
 import { invalidPeriod, isValidPeriod } from "./class-period";
 import { toClassResponse } from "./class-response.mapper";
 import { EditionsService } from "./editions.service";
@@ -87,6 +88,24 @@ function capacityBelowEnrolled(): HttpException {
     {
       error: "CAPACITY_BELOW_ENROLLED",
       message: "The capacity cannot be lower than the number of active enrollments.",
+    },
+    409,
+  );
+}
+
+/**
+ * 409: shortening the period of a class would leave non-cancelled lessons outside it (GUS-195).
+ * Carries the lesson count in `details` (`lessonsOutsidePeriod`) so the front can pluralize it.
+ */
+export function classHasLessonsOutsidePeriod(count: number): HttpException {
+  return new HttpException(
+    {
+      error: "CLASS_HAS_LESSONS_OUTSIDE_PERIOD",
+      message:
+        count === 1
+          ? "There is 1 lesson outside the new period."
+          : `There are ${count} lessons outside the new period.`,
+      details: [{ field: "lessonsOutsidePeriod", message: String(count) }],
     },
     409,
   );
@@ -171,6 +190,7 @@ export class ClassesService {
     private readonly courses: CoursesService,
     private readonly editions: EditionsService,
     private readonly enrollmentCounts: EnrollmentCountsService,
+    private readonly classLessons: ClassLessonsRegistry,
   ) {}
 
   /**
@@ -252,12 +272,13 @@ export class ClassesService {
    * Errors, in the order they are answered: 404 CLASS_NOT_FOUND, 409 CLASS_ARCHIVED (archived
    * classes are read-only, RN-27), 400 INVALID_PERIOD (the period that results, with the dates
    * sent and the ones already stored, must end on or after it starts), 409
-   * COURSE_CHANGE_NOT_ALLOWED (only when the course changes: the class is not planned, or has
-   * enrollments that are not removed), 400 COURSE_NOT_FOUND and 409 COURSE_ARCHIVED (only for the new course,
-   * read `FOR SHARE`, see `loadActiveCourse`), 409 CLASS_CODE_TAKEN (only when the code or the
-   * edition changes; the class itself is left out of the check, so changing only the case of its
-   * own code passes) and 409 CAPACITY_BELOW_ENROLLED (only when the seats change, and below the
-   * number of active enrollments).
+   * CLASS_HAS_LESSONS_OUTSIDE_PERIOD (only when the period is shortened and non-cancelled lessons
+   * fall outside the new period), 409 COURSE_CHANGE_NOT_ALLOWED (only when the course changes: the
+   * class is not planned, or has enrollments that are not removed), 400 COURSE_NOT_FOUND and 409
+   * COURSE_ARCHIVED (only for the new course, read `FOR SHARE`, see `loadActiveCourse`), 409
+   * CLASS_CODE_TAKEN (only when the code or the edition changes; the class itself is left out of
+   * the check, so changing only the case of its own code passes) and 409 CAPACITY_BELOW_ENROLLED
+   * (only when the seats change, and below the number of active enrollments).
    *
    * A class of an archived course is still edited, as long as the course stays: archived courses
    * refuse new classes (RF-020), not the ones they already have (RN-27).
@@ -287,9 +308,19 @@ export class ClassesService {
       if (isArchived(schoolClass.archive)) throw classArchived();
 
       if (dto.startDate !== undefined || dto.endDate !== undefined) {
-        const startDate = dto.startDate ?? schoolClass.startDate;
-        const endDate = dto.endDate ?? schoolClass.endDate;
-        if (!isValidPeriod(startDate, endDate)) throw invalidPeriod();
+        const nextStartDate = dto.startDate ?? schoolClass.startDate;
+        const nextEndDate = dto.endDate ?? schoolClass.endDate;
+        if (!isValidPeriod(nextStartDate, nextEndDate)) throw invalidPeriod();
+
+        if (nextStartDate > schoolClass.startDate || nextEndDate < schoolClass.endDate) {
+          const outsideCount = await this.classLessons.countNonCancelledOutsidePeriod(
+            schoolClass.id,
+            nextStartDate,
+            nextEndDate,
+            manager,
+          );
+          if (outsideCount > 0) throw classHasLessonsOutsidePeriod(outsideCount);
+        }
       }
 
       const nextCourseId = dto.courseId;

@@ -6,6 +6,7 @@ import { Clock } from "@shared/dates/clock";
 import { ClassLessonsController } from "./controllers/class-lessons.controller";
 import { LessonsController } from "./controllers/lessons.controller";
 import { Lesson } from "./entities/lesson.entity";
+import { ClassLessonsReaderService } from "./services/class-lessons-reader.service";
 import { LessonCoverageRegistry } from "./services/lesson-coverage.registry";
 import { LessonCreationService } from "./services/lesson-creation.service";
 import { LessonGenerationService } from "./services/lesson-generation.service";
@@ -36,6 +37,7 @@ import { LessonsService } from "./services/lessons.service";
     LessonCreationService,
     LessonCoverageRegistry,
     LessonRollCallRegistry,
+    ClassLessonsReaderService,
     Clock,
   ],
   // What the other modules read from the lessons:

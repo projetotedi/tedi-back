@@ -7614,7 +7614,7 @@
             "type": "string"
           },
           "endDate": {
-            "description": "Omit to keep. Never null. Last day of the class, YYYY-MM-DD. The period that results, with the dates sent and the ones kept, must end on or after it starts (RN-21), else 400 INVALID_PERIOD.",
+            "description": "Omit to keep. Never null. Last day of the class, YYYY-MM-DD. The period that results, with the dates sent and the ones kept, must end on or after it starts (RN-21), else 400 INVALID_PERIOD. Shortening it (a later start or an earlier end) while lessons that are not cancelled fall outside the new period answers 409 CLASS_HAS_LESSONS_OUTSIDE_PERIOD, with the count in details (lessonsOutsidePeriod).",
             "example": "2026-06-27",
             "format": "date",
             "type": "string"
@@ -9945,7 +9945,7 @@
                 }
               }
             },
-            "description": "CLASS_ARCHIVED | COURSE_CHANGE_NOT_ALLOWED | COURSE_ARCHIVED | CLASS_CODE_TAKEN | CAPACITY_BELOW_ENROLLED"
+            "description": "CLASS_ARCHIVED | CLASS_HAS_LESSONS_OUTSIDE_PERIOD | COURSE_CHANGE_NOT_ALLOWED | COURSE_ARCHIVED | CLASS_CODE_TAKEN | CAPACITY_BELOW_ENROLLED"
           },
           "500": {
             "content": {

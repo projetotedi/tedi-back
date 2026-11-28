@@ -20,6 +20,7 @@ import { CreateClassDto } from "../dto/create-class.dto";
 import { SchoolClass } from "../entities/class.entity";
 import { Edition } from "../entities/edition.entity";
 import { ClassStatus } from "../enums/class-status.enum";
+import { ClassLessonsRegistry } from "../services/class-lessons.registry";
 import { toClassResponse } from "../services/class-response.mapper";
 import { ClassesService } from "../services/classes.service";
 import { EditionsService } from "../services/editions.service";
@@ -125,6 +126,7 @@ describe("ClassesService", () => {
     codeTaken: boolean;
     active: number;
     live: number;
+    outsideLessons: number;
   };
 
   const builder = { where: jest.fn(), andWhere: jest.fn(), getExists: jest.fn() };
@@ -147,6 +149,7 @@ describe("ClassesService", () => {
   const courses = { getCourseSummary: jest.fn() };
   const editions = { findOrCreate: jest.fn() };
   const enrollmentCounts = { countActive: jest.fn(), countLive: jest.fn() };
+  const classLessons = { countNonCancelledOutsidePeriod: jest.fn() };
 
   function emittedEvents(): AuditableActionEvent[] {
     return eventEmitter.emit.mock.calls.map((call) => call[1] as AuditableActionEvent);
@@ -163,6 +166,7 @@ describe("ClassesService", () => {
       codeTaken: false,
       active: 0,
       live: 0,
+      outsideLessons: 0,
     };
 
     builder.where.mockReturnValue(builder);
@@ -223,6 +227,10 @@ describe("ClassesService", () => {
       order.push("count-live");
       return state.live;
     });
+    classLessons.countNonCancelledOutsidePeriod.mockImplementation(async () => {
+      order.push("count-lessons-outside-period");
+      return state.outsideLessons;
+    });
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -233,6 +241,7 @@ describe("ClassesService", () => {
         { provide: CoursesService, useValue: courses },
         { provide: EditionsService, useValue: editions },
         { provide: EnrollmentCountsService, useValue: enrollmentCounts },
+        { provide: ClassLessonsRegistry, useValue: classLessons },
       ],
     }).compile();
 
@@ -682,6 +691,7 @@ describe("ClassesService", () => {
         message: "Archived classes are read-only.",
       });
       expect(editions.findOrCreate).not.toHaveBeenCalled();
+      expect(classLessons.countNonCancelledOutsidePeriod).not.toHaveBeenCalled();
       expect(builder.getExists).not.toHaveBeenCalled();
       expect(enrollmentCounts.countActive).not.toHaveBeenCalled();
       expect(courses.getCourseSummary).not.toHaveBeenCalled();
@@ -739,6 +749,101 @@ describe("ClassesService", () => {
 
         expect(result.capacity).toBe(20);
         expect(editions.findOrCreate).not.toHaveBeenCalled();
+        expect(classLessons.countNonCancelledOutsidePeriod).not.toHaveBeenCalled();
+      });
+
+      it("throws 409 CLASS_HAS_LESSONS_OUTSIDE_PERIOD with singular message when shortening startDate leaves 1 lesson outside", async () => {
+        state.outsideLessons = 1;
+
+        const failure = await httpFailure(
+          service.update(CLASS_ID, { startDate: "2026-03-10" }, ACTOR_ID),
+        );
+
+        expect(failure.getStatus()).toBe(409);
+        expect(failure.getResponse()).toEqual({
+          error: "CLASS_HAS_LESSONS_OUTSIDE_PERIOD",
+          message: "There is 1 lesson outside the new period.",
+          details: [{ field: "lessonsOutsidePeriod", message: "1" }],
+        });
+        expect(classLessons.countNonCancelledOutsidePeriod).toHaveBeenCalledWith(
+          CLASS_ID,
+          "2026-03-10",
+          "2026-06-27",
+          manager,
+        );
+        expect(manager.save).not.toHaveBeenCalled();
+        expect(eventEmitter.emit).not.toHaveBeenCalled();
+      });
+
+      it("throws 409 CLASS_HAS_LESSONS_OUTSIDE_PERIOD with plural message when shortening endDate leaves multiple lessons outside", async () => {
+        state.outsideLessons = 3;
+
+        const failure = await httpFailure(
+          service.update(CLASS_ID, { endDate: "2026-06-01" }, ACTOR_ID),
+        );
+
+        expect(failure.getStatus()).toBe(409);
+        expect(failure.getResponse()).toEqual({
+          error: "CLASS_HAS_LESSONS_OUTSIDE_PERIOD",
+          message: "There are 3 lessons outside the new period.",
+          details: [{ field: "lessonsOutsidePeriod", message: "3" }],
+        });
+        expect(classLessons.countNonCancelledOutsidePeriod).toHaveBeenCalledWith(
+          CLASS_ID,
+          "2026-03-03",
+          "2026-06-01",
+          manager,
+        );
+        expect(manager.save).not.toHaveBeenCalled();
+        expect(eventEmitter.emit).not.toHaveBeenCalled();
+      });
+
+      it("allows shortening the period when no non-cancelled lesson falls outside it", async () => {
+        state.outsideLessons = 0;
+
+        const result = await service.update(
+          CLASS_ID,
+          { startDate: "2026-03-10", endDate: "2026-06-01" },
+          ACTOR_ID,
+        );
+
+        expect(classLessons.countNonCancelledOutsidePeriod).toHaveBeenCalledWith(
+          CLASS_ID,
+          "2026-03-10",
+          "2026-06-01",
+          manager,
+        );
+        expect(result).toMatchObject({ startDate: "2026-03-10", endDate: "2026-06-01" });
+        expect(manager.save).toHaveBeenCalledTimes(1);
+      });
+
+      it("does not check lessons outside the period when lengthening or keeping the dates unchanged", async () => {
+        state.outsideLessons = 5;
+
+        await service.update(
+          CLASS_ID,
+          { startDate: "2026-02-01", endDate: "2026-07-15" },
+          ACTOR_ID,
+        );
+        state.row = buildClass();
+        await service.update(
+          CLASS_ID,
+          { startDate: "2026-03-03", endDate: "2026-06-27" },
+          ACTOR_ID,
+        );
+
+        expect(classLessons.countNonCancelledOutsidePeriod).not.toHaveBeenCalled();
+      });
+
+      it("checks INVALID_PERIOD before counting lessons outside the period", async () => {
+        state.outsideLessons = 2;
+
+        const failure = await httpFailure(
+          service.update(CLASS_ID, { endDate: "2026-03-02" }, ACTOR_ID),
+        );
+
+        expect(failure.getResponse()).toMatchObject({ error: "INVALID_PERIOD" });
+        expect(classLessons.countNonCancelledOutsidePeriod).not.toHaveBeenCalled();
       });
     });
 
@@ -1352,6 +1457,7 @@ describe("ClassesService", () => {
       expect(empty.updatedAt).toEqual(CREATED_AT);
       expect(manager.save).not.toHaveBeenCalled();
       expect(editions.findOrCreate).not.toHaveBeenCalled();
+      expect(classLessons.countNonCancelledOutsidePeriod).not.toHaveBeenCalled();
       expect(builder.getExists).not.toHaveBeenCalled();
       expect(enrollmentCounts.countActive).not.toHaveBeenCalled();
       expect(eventEmitter.emit).not.toHaveBeenCalled();
