@@ -4056,6 +4056,84 @@
         ],
         "type": "object"
       },
+      "LessonPlanClassItemResponseDto": {
+        "properties": {
+          "classArchivedAt": {
+            "description": "Null while the class is not archived (RN-27). An archived class is still listed: this is the history of the plan.",
+            "example": null,
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "classCode": {
+            "description": "Code of the class, unique inside its edition.",
+            "example": "INFO-A",
+            "type": "string"
+          },
+          "classId": {
+            "example": "01999a3e-7c1b-7000-8000-0000000000c1",
+            "format": "uuid",
+            "type": "string"
+          },
+          "className": {
+            "description": "Optional label of the class. Null when it has none.",
+            "example": null,
+            "nullable": true,
+            "type": "string"
+          },
+          "classStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LessonPlanClassStatus"
+              }
+            ],
+            "description": "Progress of the class (RF-034). Independent of classArchivedAt: an archived class keeps the status it had.",
+            "example": "in_progress"
+          },
+          "courseId": {
+            "description": "Course of the class. It may no longer have this lesson plan in its sequence (RN-18).",
+            "example": "01999a3e-7c1b-7000-8000-000000000002",
+            "format": "uuid",
+            "type": "string"
+          },
+          "courseName": {
+            "example": "Informática Básica",
+            "type": "string"
+          },
+          "editionId": {
+            "example": "01999a3e-7c1b-7000-8000-0000000000e1",
+            "format": "uuid",
+            "type": "string"
+          },
+          "editionName": {
+            "description": "Name of the edition, YYYY.N.",
+            "example": "2026.1",
+            "type": "string"
+          }
+        },
+        "required": [
+          "classId",
+          "classCode",
+          "className",
+          "courseId",
+          "courseName",
+          "editionId",
+          "editionName",
+          "classStatus",
+          "classArchivedAt"
+        ],
+        "type": "object"
+      },
+      "LessonPlanClassStatus": {
+        "description": "Progress of the class (RF-034). Independent of classArchivedAt: an archived class keeps the status it had.",
+        "enum": [
+          "planned",
+          "in_progress",
+          "completed",
+          "cancelled"
+        ],
+        "type": "string"
+      },
       "LessonPlanDetailDto": {
         "properties": {
           "archiveReason": {
@@ -4135,7 +4213,7 @@
                 "$ref": "#/components/schemas/LessonPlanUsageStatus"
               }
             ],
-            "description": "Derived: in_use when usedIn is not empty, unused otherwise. Independent of archivedAt: an archived plan can be in_use.",
+            "description": "Derived from the courses only: in_use when usedIn is not empty, unused otherwise. It does not look at usedInClasses (a plan taken out of every course, with lessons already generated, is unused) and is independent of archivedAt: an archived plan can be in_use.",
             "example": "in_use"
           },
           "title": {
@@ -4152,6 +4230,13 @@
             "description": "Courses that have this lesson plan in their sequence, ordered by course name, archived courses included. Empty when the plan is unused.",
             "items": {
               "$ref": "#/components/schemas/LessonPlanUsedInItemResponseDto"
+            },
+            "type": "array"
+          },
+          "usedInClasses": {
+            "description": "Classes that already used this lesson plan: those with at least one lesson generated from it that is not cancelled. Ordered by edition, newest first, then by class code. Archived classes are included and deleted ones are not. Empty when no class used the plan.",
+            "items": {
+              "$ref": "#/components/schemas/LessonPlanClassItemResponseDto"
             },
             "type": "array"
           }
@@ -4171,7 +4256,8 @@
           "updatedAt",
           "status",
           "createdBy",
-          "usedIn"
+          "usedIn",
+          "usedInClasses"
         ],
         "type": "object"
       },
@@ -4468,7 +4554,7 @@
         "type": "object"
       },
       "LessonPlanUsageStatus": {
-        "description": "Derived: in_use when usedIn is not empty, unused otherwise. Independent of archivedAt: an archived plan can be in_use.",
+        "description": "Derived from the courses only: in_use when usedIn is not empty, unused otherwise. It does not look at usedInClasses (a plan taken out of every course, with lessons already generated, is unused) and is independent of archivedAt: an archived plan can be in_use.",
         "enum": [
           "in_use",
           "unused"

@@ -1,10 +1,13 @@
 import { PersonRefDto } from "@modules/people/dto/person-ref.response.dto";
+import { LessonPlanClassItemResponseDto } from "../dto/lesson-plan-class-item.response.dto";
 import { LessonPlanDetailDto } from "../dto/lesson-plan-detail.response.dto";
 import { LessonPlanResponseDto } from "../dto/lesson-plan.response.dto";
 import { LessonPlanUsageResponseDto } from "../dto/lesson-plan-usage.response.dto";
 import { CourseCategory } from "../enums/course-category.enum";
 import { CourseStatus } from "../enums/course-status.enum";
 import { LessonPlanUsageStatus } from "../enums/lesson-plan-usage-status.enum";
+import { CourseSummary } from "./courses.service";
+import { LessonPlanClassRef } from "./lesson-plan-classes.registry";
 
 /**
  * One line of the query of LessonPlanUsageService: a course that has the lesson plan in its
@@ -36,15 +39,62 @@ function courseStatusOf(row: LessonPlanUsageRow): CourseStatus {
 }
 
 /**
+ * The newest edition first (the name is `YYYY.N`, so the alphabetical order is the chronological
+ * one), then the code of the class in pt-BR without telling upper from lower case, then the id so
+ * the order is stable. The same order as `currentClasses` of the enrollments (M14).
+ */
+function byEditionThenCode(a: LessonPlanClassRef, b: LessonPlanClassRef): number {
+  return (
+    b.edition.name.localeCompare(a.edition.name) ||
+    a.code.localeCompare(b.code, "pt-BR", { sensitivity: "base" }) ||
+    a.id.localeCompare(b.id)
+  );
+}
+
+/**
+ * The classes that already used the plan, in the order of `byEditionThenCode`, each with the name
+ * of its course. A class whose course is not in `courses` is left out: the foreign key makes it
+ * impossible, and the lookup of the courses reads the deleted ones too, so it never happens; the
+ * guard is only there so a missing course cannot turn into a `courseName` that is undefined.
+ */
+function toUsedInClasses(
+  classes: readonly LessonPlanClassRef[],
+  courses: ReadonlyMap<string, CourseSummary>,
+): LessonPlanClassItemResponseDto[] {
+  return [...classes].sort(byEditionThenCode).flatMap((schoolClass) => {
+    const course = courses.get(schoolClass.courseId);
+    if (course === undefined) return [];
+
+    return [
+      {
+        classId: schoolClass.id,
+        classCode: schoolClass.code,
+        className: schoolClass.name,
+        courseId: schoolClass.courseId,
+        courseName: course.name,
+        editionId: schoolClass.edition.id,
+        editionName: schoolClass.edition.name,
+        classStatus: schoolClass.status,
+        classArchivedAt: schoolClass.archivedAt,
+      },
+    ];
+  });
+}
+
+/**
  * The detail of a lesson plan (RF-017): the plan as LessonPlanResponseDto answers it, plus who
- * created it and the courses that use it. Explicit projection: no field reaches the response by
- * accident. `createdBy` is null when that person was deleted. The status is derived from the rows
- * (in use when there is at least one), never stored, and has nothing to do with `archivedAt`.
+ * created it, the courses that use it and, since GUS-175, the classes that already used it.
+ * Explicit projection: no field reaches the response by accident. `createdBy` is null when that
+ * person was deleted. The status is derived from the rows of the courses only (in use when there is
+ * at least one), never stored, and has nothing to do with `archivedAt` or with `usedInClasses`:
+ * a plan taken out of every course keeps its classes and is still `unused`.
  */
 export function toLessonPlanDetail(
   plan: LessonPlanResponseDto,
   createdBy: PersonRefDto | null,
   rows: readonly LessonPlanUsageRow[],
+  classes: readonly LessonPlanClassRef[],
+  courses: ReadonlyMap<string, CourseSummary>,
 ): LessonPlanDetailDto {
   return {
     id: plan.id,
@@ -69,6 +119,7 @@ export function toLessonPlanDetail(
       lessonPlanCount: row.lessonPlanCount,
       courseStatus: courseStatusOf(row),
     })),
+    usedInClasses: toUsedInClasses(classes, courses),
   };
 }
 

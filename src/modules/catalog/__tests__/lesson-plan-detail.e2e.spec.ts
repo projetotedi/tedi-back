@@ -53,6 +53,7 @@ const DETAIL_KEYS = [
   "status",
   "createdBy",
   "usedIn",
+  "usedInClasses",
 ];
 
 const USED_IN_KEYS = [
@@ -114,6 +115,7 @@ interface DetailBody {
   archivedById: string | null;
   archiveReason: string | null;
   usedIn: UsedInItem[];
+  usedInClasses: unknown[];
 }
 
 interface UsageCourse {
@@ -386,6 +388,18 @@ describe("Lesson plan detail and usage (e2e)", () => {
           courseStatus: "active",
         },
       ]);
+    });
+
+    it("answers usedInClasses [] without the lessons module, whatever the courses of the plan", async () => {
+      const { x } = await createScenario();
+
+      const res = await getDetail(x.id).expect(200);
+      const body = res.body as DetailBody;
+
+      // This suite loads only the catalog: nothing plugs in the port of the classes (GUS-175),
+      // so the plan is in two courses and in no class. The lessons e2e has the classes.
+      expect(body.usedIn).toHaveLength(2);
+      expect(body.usedInClasses).toEqual([]);
     });
 
     it("answers usedIn [] and status unused for a plan in no course", async () => {

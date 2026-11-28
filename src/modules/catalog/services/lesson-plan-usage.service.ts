@@ -4,6 +4,8 @@ import { PeopleService } from "@modules/people/services/people.service";
 import { LessonPlanDetailDto } from "../dto/lesson-plan-detail.response.dto";
 import { LessonPlanUsageResponseDto } from "../dto/lesson-plan-usage.response.dto";
 import { LessonPlan } from "../entities/lesson-plan.entity";
+import { CourseLookupService } from "./course-lookup.service";
+import { LessonPlanClassesRegistry } from "./lesson-plan-classes.registry";
 import {
   LessonPlanUsageRow,
   toLessonPlanDetail,
@@ -27,21 +29,35 @@ export class LessonPlanUsageService {
     private readonly dataSource: DataSource,
     private readonly lessonPlansService: LessonPlansService,
     private readonly peopleService: PeopleService,
+    private readonly lessonPlanClasses: LessonPlanClassesRegistry,
+    private readonly courseLookup: CourseLookupService,
   ) {}
 
   /**
    * The plan with its contents (the same lookup as `LessonPlansService.findById`, which answers the
-   * 404 LESSON_PLAN_NOT_FOUND), who created it and the courses that use it. An archived plan can be
-   * read: it comes with `archivedAt` set, and with the courses it stayed in. `createdBy` is null
-   * when the creator was deleted.
+   * 404 LESSON_PLAN_NOT_FOUND), who created it, the courses that use it and the classes that
+   * already used it. An archived plan can be read: it comes with `archivedAt` set, and with the
+   * courses it stayed in. `createdBy` is null when the creator was deleted.
+   *
+   * The classes come through the port of the lessons (GUS-175, `LessonPlanClassesRegistry`): a
+   * class used the plan when it has a lesson of it that is not cancelled, even if the plan has left
+   * the sequence of the course since (RN-18). The name of each course of those classes is read in
+   * one query (`CourseLookupService.getCourseSummaries`), the courses that were deleted included.
+   * Without the module of the lessons the port answers none and `usedInClasses` is empty.
    */
   async getDetail(requestedId: string): Promise<LessonPlanDetailDto> {
     const plan = await this.lessonPlansService.findById(requestedId);
 
-    const rows = await this.readUsage(plan.id, null);
-    const [createdBy = null] = await this.peopleService.findRefsByIds([plan.createdById]);
+    const [rows, [createdBy = null], classes] = await Promise.all([
+      this.readUsage(plan.id, null),
+      this.peopleService.findRefsByIds([plan.createdById]),
+      this.lessonPlanClasses.findClassesUsingPlan(plan.id),
+    ]);
+    const courses = await this.courseLookup.getCourseSummaries(
+      classes.map((schoolClass) => schoolClass.courseId),
+    );
 
-    return toLessonPlanDetail(plan, createdBy, rows);
+    return toLessonPlanDetail(plan, createdBy, rows, classes, courses);
   }
 
   /**
