@@ -12,6 +12,7 @@ import { LessonCoverageRegistry } from "./services/lesson-coverage.registry";
 import { LessonCreationService } from "./services/lesson-creation.service";
 import { LessonGenerationService } from "./services/lesson-generation.service";
 import { LessonListingService } from "./services/lesson-listing.service";
+import { LessonPlanClassesReaderService } from "./services/lesson-plan-classes-reader.service";
 import { LessonRollCallRegistry } from "./services/lesson-roll-call.registry";
 import { LessonsService } from "./services/lessons.service";
 
@@ -19,12 +20,16 @@ import { LessonsService } from "./services/lessons.service";
   // As docs/ARCHITECTURE.md section 3 draws it (classes <- lessons, catalog <- lessons):
   // - ClassesModule: the class, its period and whether it is archived (ClassesService.getClassSummary),
   //   and the classes of the list and the calendar, with their course and color slot
-  //   (ClassesService.listClassRefs, GUS-153: the lessons read no table of `classes`);
+  //   (ClassesService.listClassRefs, GUS-153: the lessons read no table of `classes`). Since GUS-175
+  //   the reader of the classes that used a lesson plan uses both: the edition and the status of
+  //   each class (getClassSummary) and the live classes of a page of plans (listClassRefs);
   // - CatalogModule: the name of the course (CoursesService.getCourseSummary), the lesson plan a
   //   lesson is created from (LessonPlansService.getLessonPlanSummary), the position of that
   //   plan in the sequence of the course (CourseLessonPlansService.findPosition) and, for the
   //   generation of the lessons of a class (GUS-154), the whole sequence with the title and the
-  //   objective of each plan (CourseLessonPlansService.getSequenceSummaries).
+  //   objective of each plan (CourseLessonPlansService.getSequenceSummaries). Since GUS-175 also the
+  //   port LessonPlanClassesRegistry, where this module plugs in the reader of the classes that
+  //   already used a lesson plan.
   // Neither AuthModule nor PeopleModule: the guard is global and the routes only need the
   // permission, which has the scope all or none.
   imports: [TypeOrmModule.forFeature([Lesson]), ClassesModule, CatalogModule],
@@ -40,6 +45,7 @@ import { LessonsService } from "./services/lessons.service";
     LessonRollCallRegistry,
     LessonCancellationRegistry,
     ClassLessonsReaderService,
+    LessonPlanClassesReaderService,
     Clock,
   ],
   // What the other modules read from the lessons:

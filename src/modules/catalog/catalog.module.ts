@@ -16,6 +16,7 @@ import { CourseListService } from "./services/course-list.service";
 import { LessonPlanListService } from "./services/lesson-plan-list.service";
 import { CourseLookupService } from "./services/course-lookup.service";
 import { CoursesService } from "./services/courses.service";
+import { LessonPlanClassesRegistry } from "./services/lesson-plan-classes.registry";
 import { LessonPlanUsageService } from "./services/lesson-plan-usage.service";
 import { LessonPlansService } from "./services/lesson-plans.service";
 
@@ -41,6 +42,7 @@ import { LessonPlansService } from "./services/lesson-plans.service";
     CourseListService,
     LessonPlanListService,
     CourseLookupService,
+    LessonPlanClassesRegistry,
     Clock,
   ],
   // What the other modules read from the catalog:
@@ -55,7 +57,16 @@ import { LessonPlansService } from "./services/lesson-plans.service";
   //   a student) and CoursesService.findPrerequisiteRefs (the prerequisites of the course of a class,
   //   for the warning of the enrollment);
   // - classes (GUS-103): the ids of the courses that match a name or a category, and the summary of
-  //   the courses of a page of classes, in one query each (CourseLookupService).
-  exports: [CoursesService, LessonPlansService, CourseLessonPlansService, CourseLookupService],
+  //   the courses of a page of classes, in one query each (CourseLookupService);
+  // - lessons (GUS-175): the port of the classes that already used a lesson plan
+  //   (LessonPlanClassesRegistry), where it plugs in the reader behind `usedInClasses` of the detail
+  //   of a plan and `classCount` of the list of plans. The arrow stays lessons -> catalog.
+  exports: [
+    CoursesService,
+    LessonPlansService,
+    CourseLessonPlansService,
+    CourseLookupService,
+    LessonPlanClassesRegistry,
+  ],
 })
 export class CatalogModule {}

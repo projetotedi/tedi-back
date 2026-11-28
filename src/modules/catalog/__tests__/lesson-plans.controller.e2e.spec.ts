@@ -481,6 +481,7 @@ describe("LessonPlansController (e2e)", () => {
           status: "unused",
           createdBy: { id: director.id, name: "Director" },
           usedIn: [],
+          usedInClasses: [],
         });
       }
     });

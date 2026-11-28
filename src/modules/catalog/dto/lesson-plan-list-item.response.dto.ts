@@ -1,7 +1,7 @@
 import { ApiProperty } from "@nestjs/swagger";
 import { LessonPlanListStatus } from "../enums/lesson-plan-list.enums";
 
-/** A line of the list of lesson plans (GUS-95). */
+/** A line of the list of lesson plans (GUS-95); `classCount` is from GUS-175. */
 export class LessonPlanListItemDto {
   @ApiProperty({ type: String, format: "uuid", example: "01999a3e-7c1b-7000-8000-000000000010" })
   id!: string;
@@ -34,6 +34,15 @@ export class LessonPlanListItemDto {
       "Courses whose sequence has the plan, archived courses included: the same count as the sequence and the detail of the plan.",
   })
   courseCount!: number;
+
+  @ApiProperty({
+    type: "integer",
+    minimum: 0,
+    example: 1,
+    description:
+      "Classes that already used the plan: those with at least one lesson generated from it that is not cancelled, archived classes included. It is the number of items of usedInClasses on the detail of the plan. It does not change status, which only looks at the courses.",
+  })
+  classCount!: number;
 
   @ApiProperty({
     enum: LessonPlanListStatus,
