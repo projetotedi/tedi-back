@@ -144,8 +144,12 @@ describe("HoursExportService", () => {
     expect(text.startsWith(HEADER)).toBe(true);
     const lines = text.slice(CSV_BOM.length).split("\r\n");
     expect(lines).toHaveLength(4);
-    expect(lines[1]).toContain(`"Pessoa a1";"Tecnologia"`);
-    expect(lines[2]).toContain(`"${CARLA}";"";""`);
+    expect(lines[1].startsWith('"Pessoa a1";"Tecnologia"')).toBe(true);
+    expect(
+      lines[2].startsWith(
+        '"";"";"Planejamento";"Planejamento 2";"10/03/2026";"01:00";"";"Pendente"',
+      ),
+    ).toBe(true);
     expect(lines[3]).toBe("");
   });
 
