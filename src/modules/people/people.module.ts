@@ -25,8 +25,9 @@ import { StudentsService } from "./services/students.service";
     PermissionsModule,
   ],
   controllers: [
-    // MyProfileController (GET /members/me) goes FIRST: it has to be registered before any
-    // controller with a `members/:id` route (GUS-144), or that route would catch "me" as an id.
+    // MyProfileController (GET and PATCH /members/me) goes FIRST: it has to be registered before
+    // any controller with a `members/:id` route (GUS-144, GUS-146), or that route would catch "me"
+    // as an id.
     MyProfileController,
     StudentsController,
     MemberRegistrationsController,
