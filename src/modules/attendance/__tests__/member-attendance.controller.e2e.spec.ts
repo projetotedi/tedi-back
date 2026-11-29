@@ -1370,6 +1370,14 @@ describe("member attendance routes (e2e)", () => {
 
     it("CA2: coordination justifies an absence of a monitor; the history counts it in totals.justifiedAbsences and still in absent, and no hour entry is created", async () => {
       const attendanceId = await monitorSignedAbsent();
+      // Another absence of the monitor, not justified: absent counts both, justifiedAbsences one.
+      const laterLesson = await createLesson({ date: "2026-03-17" });
+      const laterAssignment = await confirmedAssignment(laterLesson, monitor, "monitor");
+      await putAttendance(
+        coordinator,
+        [{ assignmentId: laterAssignment, status: "absent" }],
+        laterLesson,
+      ).expect(200);
       const events = collectEvents();
 
       const res = await justify(coordinator, attendanceId, {
@@ -1407,6 +1415,7 @@ describe("member attendance routes (e2e)", () => {
       });
       expect((stored.justified_at as Date).toISOString()).toBe(item.justification?.justifiedAt);
       expect(await entriesOf(lessonId)).toEqual([]);
+      expect(await entriesOf(laterLesson)).toEqual([]);
 
       const history = (await getHistory(coordinator, monitor.id).expect(200)).body as {
         totals: Record<string, number>;
@@ -1414,7 +1423,7 @@ describe("member attendance routes (e2e)", () => {
       };
       expect(history.totals).toEqual({
         present: 0,
-        absent: 1,
+        absent: 2,
         justifiedAbsences: 1,
         scheduleConflicts: 0,
       });
