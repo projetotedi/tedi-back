@@ -80,6 +80,11 @@ interface EnrollBody {
   enrolled: EnrollmentBody[];
   skipped: Array<{ studentId: string; reason: string; enrollmentId: string; status: string }>;
   warnings: Array<{ studentId: string; code: string; courseId: string; courseName: string }>;
+  scheduleConflicts: Array<{
+    studentId: string;
+    class: { id: string; code: string; name: string | null; edition: { id: string; name: string } };
+    firstConflictDate: string;
+  }>;
 }
 
 function fieldsOf(body: { details?: FieldError[] }): string[] {
@@ -346,6 +351,8 @@ describe("Enrollments (e2e)", () => {
       expect(body.enrolled.map((item) => item.student.id)).toEqual([ana, bruno, carla]);
       expect(body.skipped).toEqual([]);
       expect(body.warnings).toEqual([]);
+      // Without LessonsModule no reader of the lessons is registered: no lesson, no conflict.
+      expect(body.scheduleConflicts).toEqual([]);
       expect(body.enrolled[0]).toEqual({
         id: expect.any(String),
         classId,
@@ -364,6 +371,20 @@ describe("Enrollments (e2e)", () => {
         details: [{ field: "studentIds", message: "0" }],
       });
       expect(await countActive(classId)).toBe(15);
+    });
+
+    it("answers scheduleConflicts [] without the lessons module, also for a student who has another active class", async () => {
+      const ana = await student("Ana Souza");
+      await enrollOne(await addClass("INFO-B"), ana);
+
+      // The other active class makes the enrollment ask the port of the lessons, which has no
+      // reader registered here (no LessonsModule): no slot, no conflict, and the enrollment goes on.
+      const res = await postEnrollments(classId, director, { studentIds: [ana] }).expect(201);
+      const body = res.body as EnrollBody;
+
+      expect(body.enrolled.map((item) => item.student.id)).toEqual([ana]);
+      expect(body.scheduleConflicts).toEqual([]);
+      expect(await countActive(classId)).toBe(1);
     });
 
     it("CA1: enrolling 3 students in a class with 2 seats left answers 409 CLASS_FULL and writes none of them", async () => {
@@ -416,6 +437,7 @@ describe("Enrollments (e2e)", () => {
           { studentId: ana, reason: "ALREADY_ENROLLED", enrollmentId: dropped, status: "dropped" },
         ],
         warnings: [],
+        scheduleConflicts: [],
       });
       expect(await countRows()).toBe(1);
       expect(events).toEqual([]);

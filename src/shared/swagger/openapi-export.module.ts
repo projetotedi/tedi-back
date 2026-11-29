@@ -283,7 +283,7 @@ const THROTTLER_OPTIONS_TOKEN = "THROTTLER:MODULE_OPTIONS";
     {
       provide: EnrollmentsService,
       useValue: {
-        enroll: async () => ({ enrolled: [], skipped: [], warnings: [] }),
+        enroll: async () => ({ enrolled: [], skipped: [], warnings: [], scheduleConflicts: [] }),
         updateStatus: async () => ({}),
         remove: async () => undefined,
       },

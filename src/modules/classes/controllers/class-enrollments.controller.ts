@@ -53,7 +53,9 @@ export class ClassEnrollmentsController {
   /**
    * Enrolls the students of the body in the class, all or none of the errors. A student who
    * already has an enrollment in the class, in any status, comes in `skipped`; a prerequisite she
-   * did not complete comes in `warnings` and does not stop the enrollment (RF-032).
+   * did not complete comes in `warnings` (RF-032), and another active class of hers with a lesson
+   * at an overlapping time comes in `scheduleConflicts` (RN-19, GUS-196): neither stops the
+   * enrollment.
    */
   @Post(":id/enrollments")
   @RequirePermission(Permission.ENROLLMENTS_MANAGE)

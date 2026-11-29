@@ -122,7 +122,12 @@ describe("enrollment controllers", () => {
   });
 
   it("delegates each route to its service with the id, the body or the query and the actor", async () => {
-    const answer: EnrollStudentsResponseDto = { enrolled: [], skipped: [], warnings: [] };
+    const answer: EnrollStudentsResponseDto = {
+      enrolled: [],
+      skipped: [],
+      warnings: [],
+      scheduleConflicts: [],
+    };
     const enrollment = { id: ENROLLMENT_ID } as EnrollmentResponseDto;
     const history = { enrollments: [] } as unknown as StudentEnrollmentsResponseDto;
     const writes = {

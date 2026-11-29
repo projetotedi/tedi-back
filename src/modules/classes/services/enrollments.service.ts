@@ -40,6 +40,7 @@ import {
   missingPrerequisites,
 } from "./enrollment-prerequisites";
 import { toEnrollmentResponse } from "./enrollment-response.mapper";
+import { EnrollmentScheduleConflictsService } from "./enrollment-schedule-conflicts.service";
 
 /** The statuses of a class that take no enrollment and no reactivation (409 CLASS_CLOSED). */
 const CLOSED_STATUSES: ReadonlySet<ClassStatus> = new Set([
@@ -156,6 +157,7 @@ export class EnrollmentsService {
     private readonly courses: CoursesService,
     private readonly counts: EnrollmentCountsService,
     private readonly attendance: EnrollmentAttendanceRegistry,
+    private readonly scheduleConflicts: EnrollmentScheduleConflictsService,
   ) {}
 
   /**
@@ -166,7 +168,10 @@ export class EnrollmentsService {
    * ones that would be enrolled); 409 CLASS_FULL (only the new ones count, against the seats left).
    * A student who already has an enrollment in the class that is not removed, in any status, is
    * skipped (`skipped`), not refused, even when she is archived. A prerequisite
-   * of the course that a student did not complete is a warning (`warnings`, RF-032).
+   * of the course that a student did not complete is a warning (`warnings`, RF-032), and so is
+   * another active class of a student with a lesson at an overlapping time from today on
+   * (`scheduleConflicts`, RN-19, GUS-196): both are read without a lock, after every error and
+   * before the INSERT, only for the students enrolled now.
    *
    * Every enrollment made now has `enrolledAt`, `createdAt` and `updatedAt` = one instant of the
    * clock, status active, `statusChangedAt` = that day in America/Sao_Paulo, and the actor as author.
@@ -205,7 +210,7 @@ export class EnrollmentsService {
       const skipped = skippedOf(ids, liveByStudent);
       const toEnroll = ids.filter((id) => !liveByStudent.has(id));
       if (toEnroll.length === 0) {
-        return { enrolled: [], skipped, warnings: [], studentsById };
+        return { enrolled: [], skipped, warnings: [], scheduleConflicts: [], studentsById };
       }
 
       const active = await this.counts.countActive(manager, schoolClass.id);
@@ -213,6 +218,12 @@ export class EnrollmentsService {
       if (toEnroll.length > remaining) throw classFull(remaining, toEnroll.length, "studentIds");
 
       const warnings = await this.prerequisiteWarnings(manager, schoolClass.courseId, toEnroll);
+      const scheduleConflicts = await this.scheduleConflicts.findConflicts(
+        manager,
+        schoolClass.id,
+        toEnroll,
+        todayInAppTimeZone(now),
+      );
       const enrolled = await this.createEnrollments(
         manager,
         schoolClass.id,
@@ -220,7 +231,7 @@ export class EnrollmentsService {
         actorId,
         now,
       );
-      return { enrolled, skipped, warnings, studentsById };
+      return { enrolled, skipped, warnings, scheduleConflicts, studentsById };
     });
 
     this.emitCreated(result.enrolled, result.warnings, actorId, now);
@@ -231,6 +242,7 @@ export class EnrollmentsService {
       ),
       skipped: result.skipped,
       warnings: result.warnings,
+      scheduleConflicts: result.scheduleConflicts,
     };
   }
 
