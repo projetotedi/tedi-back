@@ -491,10 +491,16 @@ describe("EnrollmentListingService", () => {
     });
 
     it("fills attendanceRate of every enrollment and summary.attendanceRate of the history of a student with one call, and asks nothing for an empty history (summary.attendanceRate null)", async () => {
-      state.history = ["e1", "e2"].map((id) => ({
+      // Every status of the history goes to the port: the overall rate is not only the active ones.
+      state.history = (
+        [
+          ["e1", EnrollmentStatus.DROPPED],
+          ["e2", EnrollmentStatus.COMPLETED],
+        ] as const
+      ).map(([id, status]) => ({
         ...currentClass(ANA, CLASS_ID, "INFO-A"),
         id,
-        status: EnrollmentStatus.ACTIVE,
+        status,
         enrolledAt: ENROLLED_AT,
         statusChangedAt: "2026-03-03",
         courseId: BASIC_ID,

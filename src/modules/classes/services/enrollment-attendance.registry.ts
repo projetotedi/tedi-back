@@ -41,6 +41,7 @@ export interface EnrollmentAttendanceReader {
    * The attendance rates of the history of a student (GUS-202), in ONE call for the whole history:
    * the rate of each enrollment, as `attendanceRates` answers it, and the overall one of all of them.
    * Both come from the same rows, so the items and the summary of the history read the same picture.
+   * The ids are the enrollments of ONE student: the overall rate sums whatever it is given.
    */
   historyAttendanceRates(enrollmentIds: readonly string[]): Promise<HistoryAttendanceRates>;
 
