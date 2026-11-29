@@ -26,7 +26,7 @@ body:json {
 docs {
   Edita os próprios dados de contato e acadêmicos de quem está logado (GUS-176), o modal Editar meus dados do Meu perfil. A pessoa é sempre a da sessão: a rota não recebe id nem query, e nenhum id enviado no corpo vale.
   Requer cookie tedi_session e a permissão account.manageOwn (@RequirePermission; membro, diretoria, coordenação e superadmin, escopo own). Sem cookie: 401 UNAUTHORIZED.
-  Campos: personalEmail (o e-mail pessoal; é o mesmo valor de email na resposta), phone, address, city, state, institutionalEmail, course, semester (1 a 20) e className, com as regras do cadastro. Todos opcionais: omitir não altera. null limpa só address, city e state; nos outros, null ou texto em branco responde 400.
+  Campos: personalEmail (o e-mail pessoal; é o mesmo valor de email na resposta), phone, address, city, state, institutionalEmail, course, semester (1 a 20) e className, com as regras do cadastro. Todos opcionais: omitir não altera. null limpa só personalEmail, phone, address, city e state (e-mail pessoal e telefone são opcionais no cadastro); nos outros, null ou texto em branco responde 400.
   Nome, RA, CPF, data de nascimento, departamento, função principal, data de entrada, link do termo, perfil de acesso (role), accessEnabled e a participação não são editados aqui: são descartados do corpo e a resposta é 200, sem gravar nada deles. Quem edita é a coordenação: update-member, update-access-role e update-access-enabled.
   Corpo vazio, só com campos descartados ou sem mudança de valor responde 200 sem gravar nada e sem evento.
   Retorna 200 MyProfileResponseDto, o mesmo perfil de get-my-profile já com os valores novos (o CPF só vem em cpfMasked).

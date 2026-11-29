@@ -5841,14 +5841,16 @@
             "type": "string"
           },
           "personalEmail": {
-            "description": "Trimmed and lower-cased. Stored as the e-mail of the person. Unique among people.",
+            "description": "Optional. Trimmed and lower-cased; \"\" means not informed. Stored as the e-mail of the person. Unique among people.",
             "example": "ana.torres@example.com",
             "maxLength": 200,
+            "nullable": true,
             "type": "string"
           },
           "phone": {
-            "description": "Formatting is stripped; stored as 10 to 13 digits (DDD, optional country code).",
+            "description": "Optional. Formatting is stripped; stored as 10 to 13 digits (DDD, optional country code). \"\" means not informed.",
             "example": "(11) 98181-3030",
+            "nullable": true,
             "type": "string"
           },
           "ra": {
@@ -5883,10 +5885,8 @@
         "required": [
           "name",
           "ra",
-          "personalEmail",
           "birthDate",
           "cpf",
-          "phone",
           "institutionalEmail",
           "course",
           "semester",
@@ -6380,6 +6380,11 @@
             "nullable": true,
             "type": "string"
           },
+          "hasMemberProfile": {
+            "description": "Whether the person has a member profile: true for a member (whose own data PATCH /members/me edits), false for the seeded admin and the coordinators without one. When false, every member field is null.",
+            "example": true,
+            "type": "boolean"
+          },
           "institutionalEmail": {
             "description": "Null for a person without a member profile (e.g. the seeded admin).",
             "example": "ana.torres@example.edu",
@@ -6411,7 +6416,7 @@
             "type": "string"
           },
           "personalEmail": {
-            "description": "Personal e-mail of the member registration (the same value as email). Null for a person without a member profile (e.g. the seeded admin).",
+            "description": "Personal e-mail of the member registration (the same value as email). Null for a person without a member profile (e.g. the seeded admin). Null too for a member who did not inform one (optional since the QA of 28/11): whether the person is a member is hasMemberProfile, never this field.",
             "example": "ana.torres@example.com",
             "nullable": true,
             "type": "string"
@@ -6464,6 +6469,7 @@
           "phone",
           "email",
           "personalEmail",
+          "hasMemberProfile",
           "address",
           "city",
           "state",
@@ -8061,7 +8067,7 @@
         "type": "object"
       },
       "UpdateMemberDto": {
-        "description": "Every field is optional: omit to keep. Null clears address, city and state; every other field is never null (the volunteer term is replaced, never erased). The access profile (role) and the access are not edited here: see PATCH /access/:id/role and /enabled.",
+        "description": "Every field is optional: omit to keep. Null clears email, phone, address, city and state; every other field is never null (the volunteer term is replaced, never erased). The access profile (role) and the access are not edited here: see PATCH /access/:id/role and /enabled.",
         "properties": {
           "address": {
             "example": "Rua das Acácias, 120, apto 42",
@@ -8104,9 +8110,10 @@
             "type": "string"
           },
           "email": {
-            "description": "Personal e-mail. Omit to keep. Never null. Trimmed and lower-cased; unique among people (409 EMAIL_ALREADY_IN_USE).",
+            "description": "Personal e-mail. Omit to keep; null (or blank) clears it. Trimmed and lower-cased; unique among people (409 EMAIL_ALREADY_IN_USE).",
             "example": "ana.torres@example.com",
             "maxLength": 200,
+            "nullable": true,
             "type": "string"
           },
           "institutionalEmail": {
@@ -8132,8 +8139,9 @@
             "type": "string"
           },
           "phone": {
-            "description": "Formatting is stripped; stored as 10 to 13 digits (DDD, optional country code).",
+            "description": "Optional. Formatting is stripped; stored as 10 to 13 digits (DDD, optional country code). \"\" means not informed.",
             "example": "(11) 98181-3030",
+            "nullable": true,
             "type": "string"
           },
           "ra": {
@@ -8168,7 +8176,7 @@
         "type": "object"
       },
       "UpdateMyProfileDto": {
-        "description": "Every field is optional: omit to keep. Null clears address, city and state; every other field is never null. Name, RA, CPF, birth date, department, main function, join date, volunteer term, access profile and participation are not edited here: the whitelist drops them.",
+        "description": "Every field is optional: omit to keep. Null clears personalEmail, phone, address, city and state; every other field is never null. Name, RA, CPF, birth date, department, main function, join date, volunteer term, access profile and participation are not edited here: the whitelist drops them.",
         "properties": {
           "address": {
             "example": "Rua das Acácias, 120, apto 42",
@@ -8200,14 +8208,16 @@
             "type": "string"
           },
           "personalEmail": {
-            "description": "Trimmed and lower-cased. Stored as the e-mail of the person. Unique among people.",
+            "description": "Optional. Trimmed and lower-cased; \"\" means not informed. Stored as the e-mail of the person. Unique among people.",
             "example": "ana.torres@example.com",
             "maxLength": 200,
+            "nullable": true,
             "type": "string"
           },
           "phone": {
-            "description": "Formatting is stripped; stored as 10 to 13 digits (DDD, optional country code).",
+            "description": "Optional. Formatting is stripped; stored as 10 to 13 digits (DDD, optional country code). \"\" means not informed.",
             "example": "(11) 98181-3030",
+            "nullable": true,
             "type": "string"
           },
           "semester": {
