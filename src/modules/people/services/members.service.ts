@@ -937,9 +937,12 @@ export class MembersService {
   }
 
   /**
-   * Id, name and department of the members that match the filter, ordered by name and id. Part of
-   * the contract for other modules (hours, GUS-164), like PeopleService.findRefsByIds: ids come in,
-   * data comes out, and no entity leaves `people`.
+   * Id, name and department of the members that match the filter, ordered by the name ignoring case
+   * and accents (`search_normalize`, the normalization of the search, section 12), then by id. The
+   * name is compared in the byte order of `COLLATE "C"`, so the order does not depend on the
+   * collation of the database: "Ângela" comes before "Bruno" everywhere (GUS-205, the export of
+   * hours follows this order). Part of the contract for other modules (hours, GUS-164), like
+   * PeopleService.findRefsByIds: ids come in, data comes out, and no entity leaves `people`.
    *
    * A member is a row of `GET /members`: a person (not deleted) with an access role or a member
    * profile, so a student is never one. The department is the one of the APPROVED profile, the
@@ -989,7 +992,7 @@ export class MembersService {
     applyTextSearch(builder, ["person.name", "person.ra"], filter.search);
 
     const rows = await builder
-      .orderBy("person.name", "ASC")
+      .orderBy('public.search_normalize(person.name) COLLATE "C"', "ASC")
       .addOrderBy("person.id", "ASC")
       .getRawMany<MemberRefRow>();
 
