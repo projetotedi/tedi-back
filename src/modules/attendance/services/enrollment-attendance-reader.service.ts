@@ -4,9 +4,14 @@ import { DataSource, EntityManager } from "typeorm";
 import {
   EnrollmentAttendanceReader,
   EnrollmentAttendanceRegistry,
+  HistoryAttendanceRates,
 } from "@modules/classes/services/enrollment-attendance.registry";
 import { LessonsService, LessonStatus } from "@modules/lessons/services/lessons.service";
-import { attendanceRatesOf, RecordedAttendance } from "./student-attendance-stats";
+import {
+  attendanceRatesOf,
+  overallAttendanceRateOf,
+  RecordedAttendance,
+} from "./student-attendance-stats";
 
 /**
  * The reader of the attendance of the enrollments (GUS-166): the implementation, in `attendance`, of
@@ -31,17 +36,42 @@ export class EnrollmentAttendanceReaderService implements EnrollmentAttendanceRe
   }
 
   /**
-   * The attendance rate of each enrollment (S14) in TWO queries for the whole page or history: the
-   * signatures of the enrollments, and their lessons (`LessonsService.findLessonSummaries`, for the
-   * cancelled ones, which leave the rate); folded by `attendanceRatesOf`. An id that is not a UUID
-   * is skipped and a repeated one counts once; with nothing to ask, or no signature at all, it
-   * answers an empty map. A plain read.
+   * The attendance rate of each enrollment (S14) for the whole page or history, folded by
+   * `attendanceRatesOf` from the rows of `readRecordedAttendance`. A plain read.
    */
   async attendanceRates(enrollmentIds: readonly string[]): Promise<Map<string, number>> {
+    const { rows, cancelledLessonIds } = await this.readRecordedAttendance(enrollmentIds);
+
+    return attendanceRatesOf(rows, cancelledLessonIds);
+  }
+
+  /**
+   * The rate of each enrollment of the history of a student and the overall one of all of them
+   * (GUS-202), folded by `attendanceRatesOf` and `overallAttendanceRateOf` from the same rows of
+   * `readRecordedAttendance`, so the items and the summary agree. A plain read.
+   */
+  async historyAttendanceRates(enrollmentIds: readonly string[]): Promise<HistoryAttendanceRates> {
+    const { rows, cancelledLessonIds } = await this.readRecordedAttendance(enrollmentIds);
+
+    return {
+      byEnrollment: attendanceRatesOf(rows, cancelledLessonIds),
+      overall: overallAttendanceRateOf(rows, cancelledLessonIds),
+    };
+  }
+
+  /**
+   * The signatures of the enrollments and the cancelled lessons among theirs, in TWO queries: the
+   * signatures, and their lessons (`LessonsService.findLessonSummaries`, for the cancelled ones, which
+   * leave the rates). An id that is not a UUID is skipped and a repeated one counts once; with nothing
+   * to ask, or no signature at all, it answers no row without reading the lessons. No lock.
+   */
+  private async readRecordedAttendance(
+    enrollmentIds: readonly string[],
+  ): Promise<{ rows: RecordedAttendance[]; cancelledLessonIds: Set<string> }> {
     const ids = [
       ...new Set(enrollmentIds.filter((id) => isUUID(id)).map((id) => id.toLowerCase())),
     ];
-    if (ids.length === 0) return new Map();
+    if (ids.length === 0) return { rows: [], cancelledLessonIds: new Set() };
 
     const rows: RecordedAttendance[] = await this.dataSource.query(
       `SELECT enrollment_id AS "enrollmentId", lesson_id AS "lessonId", status AS "status"
@@ -49,18 +79,18 @@ export class EnrollmentAttendanceReaderService implements EnrollmentAttendanceRe
         WHERE enrollment_id = ANY($1::uuid[]) AND deleted_at IS NULL`,
       [ids],
     );
-    if (rows.length === 0) return new Map();
+    if (rows.length === 0) return { rows: [], cancelledLessonIds: new Set() };
 
     const lessons = await this.lessons.findLessonSummaries([
       ...new Set(rows.map((row) => row.lessonId)),
     ]);
-    const cancelled = new Set(
+    const cancelledLessonIds = new Set(
       lessons
         .filter((lesson) => lesson.status === LessonStatus.CANCELLED)
         .map((lesson) => lesson.id),
     );
 
-    return attendanceRatesOf(rows, cancelled);
+    return { rows, cancelledLessonIds };
   }
 
   /**
