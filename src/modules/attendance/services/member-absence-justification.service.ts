@@ -56,9 +56,9 @@ function justifiedAuditOf(
 /**
  * The justification of an absence of a member, teacher or monitor (GUS-200), the mirror of the one
  * of a student (S8): why, an optional note, who and when. The status does not change: a justified
- * absence is still an absence, in the totals too, and generates no hours (RN-03; Q5.4 decided as D1
- * of the plan). Who may is attendance.correct (directors, coordination and the superadmin), the guard
- * of the route decides; and nobody justifies her own absence.
+ * absence is still an absence, in the totals too, and generates no hours (RN-03; Q5.4, decision J1
+ * of docs/ARCHITECTURE.md section 18.2). Who may is attendance.correct (directors, coordination and
+ * the superadmin), the guard of the route decides; and nobody justifies her own absence.
  *
  * It locks in the order of the PUT of the list of the lesson (P11), so the two wait for each other
  * in line and never in a circle: a plain read of the attendance (to find its lesson), the lesson FOR
