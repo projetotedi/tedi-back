@@ -1,5 +1,6 @@
 import { SelectQueryBuilder } from "typeorm";
 import { HourEntry } from "../entities/hour-entry.entity";
+import { HourEntryCategory } from "../enums/hour-entry-category.enum";
 import { HoursSummaryRow } from "./hours-summary";
 
 /**
@@ -36,6 +37,15 @@ export function applyPopulation(
   builder.andWhere("entry.person_id IN (:...personIds)", {
     personIds: [...population.personIds],
   });
+}
+
+/** Restricts the query (alias `entry`) to one category; without one, every category (GUS-177). */
+export function applyCategory(
+  builder: SelectQueryBuilder<HourEntry>,
+  category: HourEntryCategory | undefined,
+): void {
+  if (category === undefined) return;
+  builder.andWhere("entry.category = :category", { category });
 }
 
 /**

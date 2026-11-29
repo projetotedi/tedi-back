@@ -304,7 +304,12 @@ describe("hours controllers", () => {
       );
       const overview = { members: { data: [], total: 0, page: 1, limit: 20 } };
       viewService.getOverview.mockResolvedValue(overview);
-      const query = { from: "2026-03-01", to: "2026-03-31", search: "Ana" };
+      const query = {
+        from: "2026-03-01",
+        to: "2026-03-31",
+        search: "Ana",
+        category: HourEntryCategory.MEETING,
+      };
 
       await expect(controller.getHoursOverview(query, ACTOR)).resolves.toBe(overview);
 
@@ -452,7 +457,7 @@ describe("hours controllers", () => {
       const controller = new MemberHoursViewController(viewService as unknown as HoursViewService);
       const hours = { member: { id: MEMBER_ID } };
       viewService.getMemberHours.mockResolvedValue(hours);
-      const query = { from: "2026-03-01", page: 2 };
+      const query = { from: "2026-03-01", page: 2, category: HourEntryCategory.PLANNING };
 
       await expect(controller.getMemberHours(MEMBER_ID, query, ACTOR)).resolves.toBe(hours);
 

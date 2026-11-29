@@ -13406,6 +13406,15 @@
             }
           },
           {
+            "description": "Only the entries of this category, in the totals and in the lists of the answer. One value, lesson included. Omit for every category.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HourEntryCategory"
+            }
+          },
+          {
             "description": "Name or RA of the member, ignoring case and accents. It narrows the members and the totals alike.",
             "in": "query",
             "name": "search",
@@ -18055,6 +18064,15 @@
               "maximum": 100,
               "minimum": 1,
               "type": "number"
+            }
+          },
+          {
+            "description": "Only the entries of this category, in the totals and in the lists of the answer. One value, lesson included. Omit for every category.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HourEntryCategory"
             }
           }
         ],

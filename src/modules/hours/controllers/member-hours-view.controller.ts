@@ -13,7 +13,7 @@ import { ApiErrorDto } from "@shared/dto/api-error.dto";
 import { Permission } from "@shared/permissions/permission.enum";
 import { RequirePermission } from "@shared/permissions/require-permission.decorator";
 import { ApiStandardErrors } from "@shared/swagger/api-standard-errors.decorator";
-import { HoursPageQueryDto } from "../dto/hours-page-query.dto";
+import { HoursBankQueryDto } from "../dto/hours-bank-query.dto";
 import { MemberHoursResponseDto } from "../dto/member-hours.response.dto";
 import { memberNotFound } from "../services/hour-entry-errors";
 import { HoursViewService } from "../services/hours-view.service";
@@ -45,7 +45,7 @@ export class MemberHoursViewController {
   })
   getMemberHours(
     @Param("id", MEMBER_ID) id: string,
-    @Query() query: HoursPageQueryDto,
+    @Query() query: HoursBankQueryDto,
     @CurrentUser() actor: AuthUser,
   ): Promise<MemberHoursResponseDto> {
     return this.viewService.getMemberHours(id, actor, query);
