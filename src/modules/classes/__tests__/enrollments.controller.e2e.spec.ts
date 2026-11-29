@@ -80,6 +80,11 @@ interface EnrollBody {
   enrolled: EnrollmentBody[];
   skipped: Array<{ studentId: string; reason: string; enrollmentId: string; status: string }>;
   warnings: Array<{ studentId: string; code: string; courseId: string; courseName: string }>;
+  scheduleConflicts: Array<{
+    studentId: string;
+    class: { id: string; code: string; name: string | null; edition: { id: string; name: string } };
+    firstConflictDate: string;
+  }>;
 }
 
 function fieldsOf(body: { details?: FieldError[] }): string[] {
@@ -346,6 +351,8 @@ describe("Enrollments (e2e)", () => {
       expect(body.enrolled.map((item) => item.student.id)).toEqual([ana, bruno, carla]);
       expect(body.skipped).toEqual([]);
       expect(body.warnings).toEqual([]);
+      // Without LessonsModule no reader of the lessons is registered: no lesson, no conflict.
+      expect(body.scheduleConflicts).toEqual([]);
       expect(body.enrolled[0]).toEqual({
         id: expect.any(String),
         classId,
@@ -416,6 +423,7 @@ describe("Enrollments (e2e)", () => {
           { studentId: ana, reason: "ALREADY_ENROLLED", enrollmentId: dropped, status: "dropped" },
         ],
         warnings: [],
+        scheduleConflicts: [],
       });
       expect(await countRows()).toBe(1);
       expect(events).toEqual([]);

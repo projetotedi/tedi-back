@@ -15,9 +15,11 @@ import {
 import { SchoolClass } from "../entities/class.entity";
 import { Enrollment } from "../entities/enrollment.entity";
 import { ClassStatus } from "../enums/class-status.enum";
+import { EnrollmentScheduleConflictResponseDto } from "../dto/enrollment-schedule-conflict.response.dto";
 import { EnrollmentStatus } from "../enums/enrollment-status.enum";
 import { EnrollmentAttendanceRegistry } from "../services/enrollment-attendance.registry";
 import { EnrollmentCountsService } from "../services/enrollment-counts.service";
+import { EnrollmentScheduleConflictsService } from "../services/enrollment-schedule-conflicts.service";
 import { EnrollmentsService } from "../services/enrollments.service";
 
 // 22:30 in São Paulo on 2026-10-01 is already 2026-10-02 in UTC: "today" is 2026-10-01.
@@ -112,6 +114,7 @@ describe("EnrollmentsService", () => {
     completed: Array<{ studentId: string; courseId: string }>;
     prerequisites: CourseRef[];
     active: number;
+    scheduleConflicts: EnrollmentScheduleConflictResponseDto[];
   };
 
   const manager = {
@@ -128,6 +131,7 @@ describe("EnrollmentsService", () => {
   const courses = { findPrerequisiteRefs: jest.fn() };
   const counts = { countActive: jest.fn() };
   const attendance = { attendanceRates: jest.fn(), countAttendance: jest.fn() };
+  const scheduleConflicts = { findConflicts: jest.fn() };
 
   function emittedEvents(): AuditableActionEvent[] {
     return eventEmitter.emit.mock.calls.map((call) => call[1] as AuditableActionEvent);
@@ -149,6 +153,7 @@ describe("EnrollmentsService", () => {
       completed: [],
       prerequisites: [],
       active: 0,
+      scheduleConflicts: [],
     };
 
     manager.findOne.mockImplementation(
@@ -219,6 +224,10 @@ describe("EnrollmentsService", () => {
     // No reader registered, or no attendance signed: the registry counts 0.
     attendance.attendanceRates.mockResolvedValue(new Map());
     attendance.countAttendance.mockResolvedValue(0);
+    scheduleConflicts.findConflicts.mockImplementation(async () => {
+      order.push("read-schedule-conflicts");
+      return state.scheduleConflicts;
+    });
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -230,6 +239,7 @@ describe("EnrollmentsService", () => {
         { provide: CoursesService, useValue: courses },
         { provide: EnrollmentCountsService, useValue: counts },
         { provide: EnrollmentAttendanceRegistry, useValue: attendance },
+        { provide: EnrollmentScheduleConflictsService, useValue: scheduleConflicts },
       ],
     }).compile();
 
@@ -263,6 +273,7 @@ describe("EnrollmentsService", () => {
         "read-live",
         "count-active",
         "read-prerequisites",
+        "read-schedule-conflicts",
         "save",
         "commit",
         "emit",
@@ -522,6 +533,68 @@ describe("EnrollmentsService", () => {
       expect(order).not.toContain("read-completed");
     });
 
+    it("reports scheduleConflicts of the students enrolled now, read in the transaction with today in America/Sao_Paulo, and enrolls all the same", async () => {
+      const conflict: EnrollmentScheduleConflictResponseDto = {
+        studentId: ANA,
+        class: {
+          id: "01999a3e-7c1b-7000-8000-0000000000c2",
+          code: "INFO-B",
+          name: null,
+          edition: { id: "01999a3e-7c1b-7000-8000-0000000000e1", name: "2026.2" },
+        },
+        firstConflictDate: "2026-10-07",
+      };
+      state.scheduleConflicts = [conflict];
+
+      const result = await service.enroll(CLASS_ID, { studentIds: [ANA, BRUNO] }, ACTOR_ID);
+
+      // NOW is already 2026-10-02 in UTC: the day asked is the one of São Paulo.
+      expect(scheduleConflicts.findConflicts).toHaveBeenCalledWith(
+        manager,
+        CLASS_ID,
+        [ANA, BRUNO],
+        TODAY,
+      );
+      expect(result.scheduleConflicts).toEqual([conflict]);
+      expect(result.enrolled.map((enrollment) => enrollment.student.id)).toEqual([ANA, BRUNO]);
+      expect(order.indexOf("read-schedule-conflicts")).toBeLessThan(order.indexOf("save"));
+      expect(order.indexOf("read-schedule-conflicts")).toBeLessThan(order.indexOf("commit"));
+    });
+
+    it("looks for schedule conflicts only of the students enrolled now, in lower case", async () => {
+      state.live = [
+        {
+          id: "01999a3e-7c1b-7000-8000-0000000000a2",
+          studentId: CARLA,
+          status: EnrollmentStatus.ACTIVE,
+        },
+      ];
+
+      await service.enroll(CLASS_ID, { studentIds: [CARLA, ANA.toUpperCase()] }, ACTOR_ID);
+
+      expect(scheduleConflicts.findConflicts).toHaveBeenCalledTimes(1);
+      expect(scheduleConflicts.findConflicts).toHaveBeenCalledWith(manager, CLASS_ID, [ANA], TODAY);
+    });
+
+    it("does not look for schedule conflicts when the batch is refused or everybody was skipped", async () => {
+      state.active = 15;
+      await httpFailure(service.enroll(CLASS_ID, { studentIds: [ANA] }, ACTOR_ID));
+      expect(scheduleConflicts.findConflicts).not.toHaveBeenCalled();
+
+      state.active = 0;
+      state.live = [
+        {
+          id: "01999a3e-7c1b-7000-8000-0000000000a1",
+          studentId: ANA,
+          status: EnrollmentStatus.DROPPED,
+        },
+      ];
+      const result = await service.enroll(CLASS_ID, { studentIds: [ANA] }, ACTOR_ID);
+
+      expect(scheduleConflicts.findConflicts).not.toHaveBeenCalled();
+      expect(result.scheduleConflicts).toEqual([]);
+    });
+
     it("writes every enrollment active, with one instant for enrolledAt, createdAt and updatedAt, statusChangedAt = today in America/Sao_Paulo and the actor as createdById", async () => {
       const result = await service.enroll(CLASS_ID, { studentIds: [BRUNO, ANA] }, ACTOR_ID);
 
@@ -578,6 +651,7 @@ describe("EnrollmentsService", () => {
           },
         ],
         warnings: [],
+        scheduleConflicts: [],
       });
       expect(counts.countActive).not.toHaveBeenCalled();
       expect(manager.save).not.toHaveBeenCalled();

@@ -23,6 +23,7 @@ import { EnrollmentAttendanceRegistry } from "./services/enrollment-attendance.r
 import { EnrollmentCountsService } from "./services/enrollment-counts.service";
 import { EnrollmentListingService } from "./services/enrollment-listing.service";
 import { EnrollmentRosterService } from "./services/enrollment-roster.service";
+import { EnrollmentScheduleConflictsService } from "./services/enrollment-schedule-conflicts.service";
 import { EnrollmentsService } from "./services/enrollments.service";
 
 @Module({
@@ -67,6 +68,7 @@ import { EnrollmentsService } from "./services/enrollments.service";
     EnrollmentsService,
     EnrollmentListingService,
     EnrollmentRosterService,
+    EnrollmentScheduleConflictsService,
     EnrollmentAttendanceRegistry,
     ClassLessonsRegistry,
     Clock,
@@ -75,7 +77,9 @@ import { EnrollmentsService } from "./services/enrollments.service";
   // the classes of its list and calendar (code, course, color slot) through
   // ClassesService.listClassRefs (GUS-153); for the assignments (GUS-178), whether the class of a
   // lesson is active (isActiveClass over the status and the archive of either read); and it plugs
-  // the count of lessons outside a shortened period into ClassLessonsRegistry (GUS-195).
+  // into ClassLessonsRegistry the count of lessons outside a shortened period (GUS-195) and the
+  // slots of the non-cancelled lessons that the warning of a schedule conflict of the enrollment
+  // compares (GUS-196).
   // attendance (GUS-166): the class of a lesson FOR SHARE (ClassesService.getClassSummary), who the
   // roll call of a lesson is made of (EnrollmentRosterService) and the port where it plugs in the
   // reader of the attendance of the enrollments (EnrollmentAttendanceRegistry: the attendance rate
