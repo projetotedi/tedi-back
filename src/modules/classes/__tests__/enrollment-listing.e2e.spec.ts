@@ -453,6 +453,8 @@ describe("Enrollment listings (e2e)", () => {
           { courseId: basic, name: "Informática Básica", completedAt: "2025-12-12" },
         ],
         firstEnrollmentAt: "2025-08-04T13:00:00.000Z",
+        // Without the attendance module no roll call is recorded (GUS-202).
+        attendanceRate: null,
       });
       // The dates come as the exact "YYYY-MM-DD" stored, never shifted by a time zone.
       expect(
@@ -510,14 +512,19 @@ describe("Enrollment listings (e2e)", () => {
       expect(res.body.summary.firstEnrollmentAt).toBe("2025-08-04T13:00:00.000Z");
     });
 
-    it("answers an empty history with firstEnrollmentAt null", async () => {
+    it("answers an empty history with firstEnrollmentAt and attendanceRate null", async () => {
       const id = await student("Nova");
 
       const res = await get(`/students/${id}/enrollments`).expect(200);
 
       expect(res.body).toEqual({
         enrollments: [],
-        summary: { activeClasses: 0, completedCourses: [], firstEnrollmentAt: null },
+        summary: {
+          activeClasses: 0,
+          completedCourses: [],
+          firstEnrollmentAt: null,
+          attendanceRate: null,
+        },
       });
     });
 

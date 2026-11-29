@@ -95,6 +95,39 @@ describe("EnrollmentAttendanceReaderService", () => {
     expect(lessons.findLessonSummaries).not.toHaveBeenCalled();
   });
 
+  it("answers the rate of each enrollment and the overall rate of all of them from the same two queries, cancelled lessons left out", async () => {
+    const history = await reader.historyAttendanceRates([ANA, BRUNO]);
+
+    expect(history).toEqual({
+      byEnrollment: new Map([
+        [ANA, 1],
+        [BRUNO, 0],
+      ]),
+      overall: 0.5,
+    });
+    expect(dataSource.query).toHaveBeenCalledTimes(1);
+    const [sql, parameters] = dataSource.query.mock.calls[0];
+    expect(sql).toContain("FROM student_attendance");
+    expect(sql).toContain("deleted_at IS NULL");
+    expect(sql).not.toMatch(/\bFOR\s+(UPDATE|SHARE)\b/i);
+    expect(parameters).toEqual([[ANA, BRUNO]]);
+    expect(lessons.findLessonSummaries).toHaveBeenCalledTimes(1);
+    expect(lessons.findLessonSummaries).toHaveBeenCalledWith([LESSON_1, LESSON_2]);
+  });
+
+  it("answers no rate and an overall null without querying for no valid id, and without reading the lessons when there is no signature", async () => {
+    const none = { byEnrollment: new Map(), overall: null };
+
+    await expect(reader.historyAttendanceRates([])).resolves.toEqual(none);
+    await expect(reader.historyAttendanceRates(["not-a-uuid"])).resolves.toEqual(none);
+    expect(dataSource.query).not.toHaveBeenCalled();
+
+    dataSource.query.mockResolvedValue([]);
+    await expect(reader.historyAttendanceRates([ANA])).resolves.toEqual(none);
+    expect(dataSource.query).toHaveBeenCalledTimes(1);
+    expect(lessons.findLessonSummaries).not.toHaveBeenCalled();
+  });
+
   it("counts the attendance of an enrollment with the manager it is given, without a lock", async () => {
     const manager = { query: jest.fn().mockResolvedValue([{ count: 3 }]) };
 

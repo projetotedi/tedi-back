@@ -14,6 +14,7 @@ import { CatalogModule } from "@modules/catalog/catalog.module";
 import { CoursesService } from "@modules/catalog/services/courses.service";
 import { ClassesModule } from "@modules/classes/classes.module";
 import { ClassesService } from "@modules/classes/services/classes.service";
+import { EnrollmentStatus } from "@modules/classes/services/enrollment-roster.service";
 import { HoursModule } from "@modules/hours/hours.module";
 import { LessonsModule } from "@modules/lessons/lessons.module";
 import { LessonsService } from "@modules/lessons/services/lessons.service";
@@ -28,6 +29,7 @@ import {
   CLASS_PERIOD,
   FIRST_ENROLLED_AT,
   insertEnrollment,
+  insertLesson,
   insertStudent,
   insertStudentAttendance,
   lessonBody,
@@ -77,10 +79,11 @@ interface HistoryItem {
 
 /**
  * The attendance seen from the enrollments (GUS-166): the attendance rate of the list of a class and
- * of the history of a student, and the removal of an enrollment with attendance, which `classes`
- * gets through the port the attendance module implements (`EnrollmentAttendanceRegistry`). The flow
- * between the two modules is tested here, in the module that implements the port. The app listens
- * on a port of its own: the races hold a transaction while a request runs.
+ * of the history of a student, and the overall one of the history (GUS-202), and the removal of an
+ * enrollment with attendance, which `classes` gets through the port the attendance module implements
+ * (`EnrollmentAttendanceRegistry`). The flow between the two modules is tested here, in the module
+ * that implements the port. The app listens on a port of its own: the races hold a transaction while
+ * a request runs.
  */
 describe("enrollment attendance (e2e)", () => {
   let module: TestingModule;
@@ -352,6 +355,75 @@ describe("enrollment attendance (e2e)", () => {
         (item) => item.attendanceRate,
       ),
     ).toEqual([null]);
+  });
+
+  it("CA1: GET /students/:id/enrollments answers summary.attendanceRate 0.9 for 9 presences in 10 roll calls summed over her enrollments in any status, not the mean of their rates, and keeps the other fields of the summary", async () => {
+    const otherClass = await createClass("INFO-B");
+    const anaCompleted: Student = {
+      id: ana.id,
+      enrollmentId: await insertEnrollment(dataSource, {
+        classId: otherClass,
+        studentId: ana.id,
+        createdById: coordinator.id,
+        enrolledAt: FIRST_ENROLLED_AT,
+        status: EnrollmentStatus.COMPLETED,
+        statusChangedAt: "2026-03-10",
+      }),
+    };
+    await signed(firstLesson, ana, "present");
+    await signed(secondLesson, ana, "present");
+    await signed(thirdLesson, ana, "absent", true);
+    for (const date of [
+      "2026-03-03",
+      "2026-03-04",
+      "2026-03-05",
+      "2026-03-06",
+      "2026-03-07",
+      "2026-03-08",
+      "2026-03-09",
+    ]) {
+      const lesson = await insertLesson(dataSource, {
+        classId: otherClass,
+        createdById: coordinator.id,
+        date,
+      });
+      await signed(lesson.id, anaCompleted, "present");
+    }
+
+    const res = await request(app.getHttpServer())
+      .get(`/students/${ana.id}/enrollments`)
+      .set("Cookie", coordinator.cookie)
+      .expect(200);
+
+    const items = (res.body as { enrollments: HistoryItem[] }).enrollments;
+    expect(new Map(items.map((item) => [item.class.id, item.attendanceRate]))).toEqual(
+      new Map([
+        [classId, 0.67],
+        [otherClass, 1],
+      ]),
+    );
+    // 2 of 3 and 7 of 7 sum to 9 of 10: the mean of the two rates would be about 0.83.
+    expect(res.body.summary).toEqual({
+      activeClasses: 1,
+      completedCourses: [{ courseId, name: "Informática Básica", completedAt: "2026-03-10" }],
+      firstEnrollmentAt: FIRST_ENROLLED_AT.toISOString(),
+      attendanceRate: 0.9,
+    });
+  });
+
+  it("CA2: GET /students/:id/enrollments answers summary.attendanceRate null for a student without any recorded roll call", async () => {
+    // Somebody else of the class has a roll call: the overall rate is the one of the student only.
+    await signed(firstLesson, ana, "present");
+
+    const res = await request(app.getHttpServer())
+      .get(`/students/${bruno.id}/enrollments`)
+      .set("Cookie", coordinator.cookie)
+      .expect(200);
+
+    expect(
+      (res.body as { enrollments: HistoryItem[] }).enrollments.map((item) => item.attendanceRate),
+    ).toEqual([null]);
+    expect(res.body.summary.attendanceRate).toBeNull();
   });
 
   it("DELETE /enrollments/:id of an active enrollment with attendance answers 409 ENROLLMENT_NOT_REMOVABLE and keeps it; one without attendance is removed (204)", async () => {

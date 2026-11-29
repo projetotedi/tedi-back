@@ -2,6 +2,23 @@ import { Injectable } from "@nestjs/common";
 import { EntityManager } from "typeorm";
 
 /**
+ * The attendance rates of the enrollments of the history of a student (GUS-202): each one, and all
+ * of them together.
+ */
+export interface HistoryAttendanceRates {
+  /**
+   * The rate of each enrollment with a recorded roll call, as `attendanceRates` answers it; one left
+   * out has none (null).
+   */
+  byEnrollment: Map<string, number>;
+  /**
+   * The presences of all the enrollments summed over their recorded roll calls summed, with the rule
+   * and the rounding of each one; never the mean of their rates. Null without any recorded roll call.
+   */
+  overall: number | null;
+}
+
+/**
  * What `classes` asks the attendance about an enrollment (GUS-166, docs/ARCHITECTURE.md section
  * 18.1): its attendance rate, for the list of a class and the history of a student, and whether it
  * has an attendance, before it removes it. `attendance` implements it, because the attendance lives
@@ -20,6 +37,14 @@ export interface EnrollmentAttendanceReader {
    */
   attendanceRates(enrollmentIds: readonly string[]): Promise<Map<string, number>>;
 
+  /**
+   * The attendance rates of the history of a student (GUS-202), in ONE call for the whole history:
+   * the rate of each enrollment, as `attendanceRates` answers it, and the overall one of all of them.
+   * Both come from the same rows, so the items and the summary of the history read the same picture.
+   * The ids are the enrollments of ONE student: the overall rate sums whatever it is given.
+   */
+  historyAttendanceRates(enrollmentIds: readonly string[]): Promise<HistoryAttendanceRates>;
+
   /** How many attendances are signed for the enrollment, read with the `manager` of the caller. */
   countAttendance(manager: EntityManager, enrollmentId: string): Promise<number>;
 }
@@ -34,8 +59,8 @@ export interface EnrollmentAttendanceReader {
  * the service of the enrollment (section 10.3).
  *
  * Without a reader registered there is no attendance as far as `classes` knows, so the rates come
- * empty (every `attendanceRate` is null) and the count is 0 (a null object): an application that
- * loads `classes` without `attendance` still lists and removes its enrollments.
+ * empty (every `attendanceRate` is null, the overall one too) and the count is 0 (a null object): an
+ * application that loads `classes` without `attendance` still lists and removes its enrollments.
  */
 @Injectable()
 export class EnrollmentAttendanceRegistry implements EnrollmentAttendanceReader {
@@ -57,6 +82,13 @@ export class EnrollmentAttendanceRegistry implements EnrollmentAttendanceReader 
     if (this.reader === null) return new Map();
 
     return this.reader.attendanceRates(enrollmentIds);
+  }
+
+  /** The rate of each enrollment of the history and the overall one, in one call (see the port). */
+  async historyAttendanceRates(enrollmentIds: readonly string[]): Promise<HistoryAttendanceRates> {
+    if (this.reader === null) return { byEnrollment: new Map(), overall: null };
+
+    return this.reader.historyAttendanceRates(enrollmentIds);
   }
 
   /** The attendances of the enrollment, read with the `manager` of the caller (see the port). */

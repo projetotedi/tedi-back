@@ -24,8 +24,8 @@ export class StudentEnrollmentsController {
 
   /**
    * Every enrollment of the student that is not removed, the newest first, with class, edition and
-   * course, and the summary: active classes, completed courses (RN-16) and the first enrollment.
-   * An archived student answers 200.
+   * course, and the summary: active classes, completed courses (RN-16), the first enrollment and the
+   * overall attendance rate (GUS-202). An archived student answers 200.
    */
   @Get(":id/enrollments")
   @RequirePermission(Permission.STUDENTS_VIEW)
