@@ -2,8 +2,8 @@
 feature: E2 Turmas e matrículas
 epico: E2 Turmas e matrículas
 modulo: classes (back; o front entra na GUS-133)
-status: GUS-101 implementada no back em 2026-10-27; GUS-102 (vínculo curso x turma) implementada no back em 2026-11-11; GUS-104 (detalhe da turma) implementada no back em 2026-11-15; GUS-108 (matrícula) implementada no back em 2026-11-16; GUS-103, 133, 134, 136, 138, 151, 166 e 170 destravadas
-cards: GUS-101 (back), GUS-102 (back), GUS-104 (back), GUS-108 (back, matrícula). Dependentes: GUS-103 (listagem), GUS-138 (front da matrícula), GUS-166 (chamada de alunos, entregue: §18.1 da ARCHITECTURE), GUS-133, GUS-134 e GUS-136 (front), GUS-151 (aulas), GUS-170
+status: GUS-101 implementada no back em 2026-10-27; GUS-102 (vínculo curso x turma) implementada no back em 2026-11-11; GUS-104 (detalhe da turma) implementada no back em 2026-11-15; GUS-108 (matrícula) implementada no back em 2026-11-16; GUS-196 (aviso de conflito de horário na matrícula, RN-19) implementada no back em 2026-11-29; GUS-103, 133, 134, 136, 138, 151, 166 e 170 destravadas
+cards: GUS-101 (back), GUS-102 (back), GUS-104 (back), GUS-108 (back, matrícula), GUS-196 (back, conflito de horário; front na GUS-203). Dependentes: GUS-103 (listagem), GUS-138 (front da matrícula), GUS-166 (chamada de alunos, entregue: §18.1 da ARCHITECTURE), GUS-133, GUS-134 e GUS-136 (front), GUS-151 (aulas), GUS-170
 atualizado: 2026-11-16
 ---
 
@@ -126,3 +126,4 @@ GUS-101 Turmas: módulo, entidade, edição e CRUD (back). GUS-102 Vínculo curs
 
 - Arquitetura: `docs/ARCHITECTURE.md` seção 3 (`catalog ← classes`, `people ← classes`), seção 10 (arquivar em vez de excluir, e a exceção do 409 na 10.3) e seção 13 (turmas, edições, vínculo com o curso e detalhe da turma).
 - Memória vizinha: `e9a-acesso-ao-sistema.md` (decisão 6: módulos não importam `auth`; decisão 35: código em inglês).
+- Decisões H1–H12 da GUS-196 (conflito de horário na matrícula, `scheduleConflicts`): ver `docs/ARCHITECTURE.md` §19.1.
