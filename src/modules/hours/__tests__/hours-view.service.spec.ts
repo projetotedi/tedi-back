@@ -278,6 +278,25 @@ describe("HoursViewService", () => {
       expect(builder.andWhere.mock.calls).toEqual([...filters, ...filters, ...filters]);
     });
 
+    it("narrows the totals, the members and their count to the category, after the period and before the population", async () => {
+      scope.populationOf.mockResolvedValue(peoplePopulation([ANA, BRUNO]));
+
+      await service.getOverview(COORDINATOR, {
+        from: "2026-03-01",
+        to: "2026-03-31",
+        category: HourEntryCategory.MEETING,
+      });
+
+      const filters = [
+        ["entry.date >= :from", { from: "2026-03-01" }],
+        ["entry.date <= :to", { to: "2026-03-31" }],
+        ["entry.category = :category", { category: "meeting" }],
+        ["entry.person_id IN (:...personIds)", { personIds: [ANA, BRUNO] }],
+      ];
+      expect(builder.andWhere.mock.calls).toEqual([...filters, ...filters, ...filters]);
+      expect(entryRepository.createQueryBuilder).toHaveBeenCalledTimes(3);
+    });
+
     it("answers zero totals and an empty page, without querying the entries, when the population is nobody", async () => {
       scope.populationOf.mockResolvedValue(peoplePopulation([]));
 
@@ -494,6 +513,27 @@ describe("HoursViewService", () => {
       expect(hours.entries.data.map((entry) => entry.id)).toEqual([ENTRY_A, ENTRY_B]);
       expect(hours.entries.data[0]).not.toHaveProperty("deletedAt");
     });
+
+    it("narrows the summary and the statement to the category, and keeps the observation of every category", async () => {
+      const hours = await service.getMemberHours(ANA, COORDINATOR, {
+        from: "2026-03-01",
+        to: "2026-03-31",
+        category: HourEntryCategory.PLANNING,
+      });
+
+      const filters = [
+        ["entry.date >= :from", { from: "2026-03-01" }],
+        ["entry.date <= :to", { to: "2026-03-31" }],
+        ["entry.category = :category", { category: "planning" }],
+        ["entry.person_id IN (:...personIds)", { personIds: [ANA] }],
+      ];
+      expect(builder.andWhere.mock.calls).toEqual([...filters, ...filters]);
+      expect(notes.notesOf).toHaveBeenCalledWith(ANA);
+      expect(hours.summary.byCategory.find((total) => total.category === "meeting")?.note).toBe(
+        "Reuniões de março conferidas.",
+      );
+      expect(hours.entries.data.map((entry) => entry.id)).toEqual([ENTRY_A, ENTRY_B]);
+    });
   });
 
   describe("listEntries", () => {
@@ -552,6 +592,25 @@ describe("HoursViewService", () => {
       ]);
       expect(builder.offset).toHaveBeenCalledWith(10);
       expect(builder.limit).toHaveBeenCalledWith(10);
+    });
+
+    it("filters by category, after the period and inside the population", async () => {
+      scope.populationOf.mockResolvedValue(peoplePopulation([ANA, BRUNO]));
+
+      await service.listEntries(DIRECTOR, {
+        category: HourEntryCategory.MEETING,
+        personId: ANA,
+        from: "2026-03-01",
+        to: "2026-03-31",
+      });
+
+      expect(builder.andWhere.mock.calls).toEqual([
+        ["entry.date >= :from", { from: "2026-03-01" }],
+        ["entry.date <= :to", { to: "2026-03-31" }],
+        ["entry.category = :category", { category: "meeting" }],
+        ["entry.person_id IN (:...personIds)", { personIds: [ANA, BRUNO] }],
+        ["entry.person_id = :personId", { personId: ANA }],
+      ]);
     });
 
     it("answers an empty page without querying when the population is nobody", async () => {

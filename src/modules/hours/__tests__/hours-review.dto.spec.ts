@@ -2,12 +2,14 @@ import "reflect-metadata";
 import { ClassConstructor, plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { AdjustHourEntryDto } from "../dto/adjust-hour-entry.dto";
+import { HoursBankQueryDto } from "../dto/hours-bank-query.dto";
 import { HoursExportQueryDto } from "../dto/hours-export-query.dto";
 import { HoursOverviewQueryDto } from "../dto/hours-overview-query.dto";
 import { HoursPageQueryDto } from "../dto/hours-page-query.dto";
 import { ListHourEntriesQueryDto } from "../dto/list-hour-entries-query.dto";
 import { RejectHourEntryDto } from "../dto/reject-hour-entry.dto";
 import { ValidateHourEntriesDto } from "../dto/validate-hour-entries.dto";
+import { HourEntryCategory } from "../enums/hour-entry-category.enum";
 import { HourEntryStatus } from "../enums/hour-entry-status.enum";
 
 const ENTRY_ID = "01999a3e-7c1b-7000-8000-000000000a01";
@@ -139,6 +141,22 @@ describe("query DTOs", () => {
       "page",
     ]);
     expect((await check(HoursOverviewQueryDto, { to: "2026-02-30" })).fields).toEqual(["to"]);
+  });
+
+  it("accepts one category of the enum, lesson included, and rejects any other value (HoursBankQueryDto, HoursOverviewQueryDto, ListHourEntriesQueryDto)", async () => {
+    for (const dto of [HoursBankQueryDto, HoursOverviewQueryDto, ListHourEntriesQueryDto]) {
+      for (const category of Object.values(HourEntryCategory)) {
+        const { instance, fields } = await check(dto, { category });
+        expect(fields).toEqual([]);
+        expect(instance.category).toBe(category);
+      }
+      for (const category of ["class", "PLANNING", "", ["planning", "meeting"]]) {
+        expect((await check(dto, { category })).fields).toEqual(["category"]);
+      }
+      const { instance, fields } = await check(dto, {});
+      expect(fields).toEqual([]);
+      expect(instance.category).toBeUndefined();
+    }
   });
 
   it("accepts every status and a uuid as personId, and rejects others (ListHourEntriesQueryDto)", async () => {
