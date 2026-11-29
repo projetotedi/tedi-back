@@ -119,9 +119,8 @@
         "type": "object"
       },
       "AccessibilityNeed": {
-        "description": "Category. What the person needs in class, never a diagnosis (RNF-13).",
+        "description": "One category of accessibility need: what the person needs in class, never a diagnosis (RNF-13).",
         "enum": [
-          "none",
           "visual",
           "hearing",
           "motor",
@@ -2348,14 +2347,17 @@
       },
       "CreateStudentDto": {
         "properties": {
-          "accessibilityNeed": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AccessibilityNeed"
-              }
+          "accessibilityNeeds": {
+            "default": [],
+            "description": "Categories, each once (a repeated one is 400 VALIDATION_FAILED); empty or omitted means no need, never null. Stored and answered in the order of the enum. What the person needs in class, never a diagnosis (RNF-13).",
+            "example": [
+              "visual",
+              "hearing"
             ],
-            "default": "none",
-            "description": "Category. What the person needs in class, never a diagnosis (RNF-13)."
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityNeed"
+            },
+            "type": "array"
           },
           "birthDate": {
             "description": "YYYY-MM-DD, between 1900-01-01 and today (America/Sao_Paulo).",
@@ -2732,15 +2734,16 @@
       },
       "EnrollmentStudentResponseDto": {
         "properties": {
-          "accessibilityNeed": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AccessibilityNeed"
-              }
+          "accessibilityNeeds": {
+            "description": "Categories, in the order of the enum; empty means no need. null when the caller cannot see students (students.view).",
+            "example": [
+              "hearing"
             ],
-            "description": "null when the caller cannot see students (students.view).",
-            "example": "none",
-            "nullable": true
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityNeed"
+            },
+            "nullable": true,
+            "type": "array"
           },
           "age": {
             "description": "Whole years today in America/Sao_Paulo.",
@@ -2769,7 +2772,7 @@
           "name",
           "age",
           "phone",
-          "accessibilityNeed"
+          "accessibilityNeeds"
         ],
         "type": "object"
       },
@@ -7212,14 +7215,13 @@
       },
       "StudentByEnrollmentItemResponseDto": {
         "properties": {
-          "accessibilityNeed": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AccessibilityNeed"
-              }
-            ],
-            "description": "Category of what the student needs in class, never a diagnosis (RNF-13).",
-            "example": "none"
+          "accessibilityNeeds": {
+            "description": "Categories of what the student needs in class, never a diagnosis (RNF-13), in the order of the enum; empty means no need.",
+            "example": [],
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityNeed"
+            },
+            "type": "array"
           },
           "age": {
             "description": "Whole years today in America/Sao_Paulo.",
@@ -7273,7 +7275,7 @@
           "age",
           "phone",
           "email",
-          "accessibilityNeed",
+          "accessibilityNeeds",
           "createdAt",
           "currentClasses"
         ],
@@ -7281,14 +7283,15 @@
       },
       "StudentDetailDto": {
         "properties": {
-          "accessibilityNeed": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AccessibilityNeed"
-              }
+          "accessibilityNeeds": {
+            "description": "Categories, each once, in the order of the enum; empty means no need. What the person needs in class, never a diagnosis (RNF-13).",
+            "example": [
+              "visual"
             ],
-            "description": "Category. What the person needs in class, never a diagnosis (RNF-13).",
-            "example": "visual"
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityNeed"
+            },
+            "type": "array"
           },
           "age": {
             "description": "Whole years today in America/Sao_Paulo.",
@@ -7403,7 +7406,7 @@
           "hasComputer",
           "howFoundUs",
           "emergencyContact",
-          "accessibilityNeed",
+          "accessibilityNeeds",
           "supportResource",
           "classNeeds",
           "createdAt",
@@ -7525,14 +7528,13 @@
       },
       "StudentListItemResponseDto": {
         "properties": {
-          "accessibilityNeed": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AccessibilityNeed"
-              }
-            ],
-            "description": "Category of what the student needs in class, never a diagnosis (RNF-13).",
-            "example": "none"
+          "accessibilityNeeds": {
+            "description": "Categories of what the student needs in class, never a diagnosis (RNF-13), in the order of the enum; empty means no need.",
+            "example": [],
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityNeed"
+            },
+            "type": "array"
           },
           "age": {
             "description": "Whole years today in America/Sao_Paulo.",
@@ -7579,7 +7581,7 @@
           "age",
           "phone",
           "email",
-          "accessibilityNeed",
+          "accessibilityNeeds",
           "createdAt"
         ],
         "type": "object"
@@ -7593,14 +7595,15 @@
       },
       "StudentResponseDto": {
         "properties": {
-          "accessibilityNeed": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AccessibilityNeed"
-              }
+          "accessibilityNeeds": {
+            "description": "Categories, each once, in the order of the enum; empty means no need. What the person needs in class, never a diagnosis (RNF-13).",
+            "example": [
+              "visual"
             ],
-            "description": "Category. What the person needs in class, never a diagnosis (RNF-13).",
-            "example": "visual"
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityNeed"
+            },
+            "type": "array"
           },
           "age": {
             "description": "Whole years today in America/Sao_Paulo.",
@@ -7725,7 +7728,7 @@
           "howFoundUs",
           "emergencyContactName",
           "emergencyContactPhone",
-          "accessibilityNeed",
+          "accessibilityNeeds",
           "supportResource",
           "classNeeds",
           "archivedAt",
@@ -8229,13 +8232,16 @@
       },
       "UpdateStudentDto": {
         "properties": {
-          "accessibilityNeed": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AccessibilityNeed"
-              }
+          "accessibilityNeeds": {
+            "description": "The whole list of categories of what the person needs in class, never a diagnosis (RNF-13): it replaces the stored one. Each once (a repeated one is 400 VALIDATION_FAILED); the empty list clears it. Omit to keep. Never null.",
+            "example": [
+              "visual",
+              "hearing"
             ],
-            "description": "Category of what the person needs in class, never a diagnosis (RNF-13). Never null."
+            "items": {
+              "$ref": "#/components/schemas/AccessibilityNeed"
+            },
+            "type": "array"
           },
           "birthDate": {
             "description": "YYYY-MM-DD, between 1900-01-01 and today (America/Sao_Paulo). Never null.",
@@ -18525,7 +18531,7 @@
             }
           },
           {
-            "description": "One or more categories, comma separated (none, visual, hearing, motor, cognitive, other), or any: every category but none. The students of any of them. Omitted or empty lists every category.",
+            "description": "One or more values, comma separated: a category (visual, hearing, motor, cognitive, other) lists the students that have it among their accessibilityNeeds; none, the students without any; any, the students with at least one. The students of any of the values. Omitted or empty lists every student.",
             "in": "query",
             "name": "accessibilityNeed",
             "required": false,
