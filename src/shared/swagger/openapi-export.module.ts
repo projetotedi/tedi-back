@@ -384,7 +384,12 @@ const THROTTLER_OPTIONS_TOKEN = "THROTTLER:MODULE_OPTIONS";
     },
     {
       provide: MemberAttendanceHistoryService,
-      useValue: { getByMember: async () => ({ totals: { present: 0, absent: 0 }, items: [] }) },
+      useValue: {
+        getByMember: async () => ({
+          totals: { present: 0, absent: 0, justifiedAbsences: 0, scheduleConflicts: 0 },
+          items: [],
+        }),
+      },
     },
     {
       provide: StudentRollCallService,

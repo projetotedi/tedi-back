@@ -851,7 +851,7 @@ describe("member attendance routes (e2e)", () => {
       const res = await getHistory(coordinator, monitor.id).expect(200);
 
       expect(res.body).toEqual({
-        totals: { present: 1, absent: 1 },
+        totals: { present: 1, absent: 1, justifiedAbsences: 0, scheduleConflicts: 0 },
         items: [
           {
             attendanceId: await attendanceIdOf(monitor.id, laterLesson),
@@ -887,6 +887,120 @@ describe("member attendance routes (e2e)", () => {
       });
       // The director of the department of the member reads it too.
       await getHistory(director, monitor.id).expect(200);
+    });
+
+    /** The day `days` from today in America/Sao_Paulo. */
+    function dayFromToday(days: number): string {
+      return todayInAppTimeZone(new Date(Date.now() + days * 86_400_000));
+    }
+
+    /** A lesson of the class of the scenery on `date`, from `startTime` to `endTime`. */
+    async function lessonAt(
+      date: string,
+      startTime: string,
+      endTime: string,
+      values: Record<string, unknown> = {},
+    ): Promise<string> {
+      const lesson = await insertLesson(dataSource, {
+        classId,
+        createdById: coordinator.id,
+        date,
+        startTime,
+        endTime,
+        ...values,
+      });
+      return lesson.id;
+    }
+
+    /**
+     * The confirmed assignments of the monitor in lessons a week from today: A 14:00-15:30, B
+     * 15:00-16:00 (over A) and C 14:15-14:45 (inside A, and it ends before B starts) are the two
+     * conflicts. What does not count: D 16:00-17:00 (it starts when B ends), E with the times of A
+     * on the next day, two lessons over each other a week ago, a cancelled lesson over A, a pending
+     * and a cancelled assignment over A, and the confirmed assignments of another member over A.
+     */
+    async function monitorWithTwoConflicts(): Promise<void> {
+      const day = dayFromToday(7);
+      for (const [startTime, endTime] of [
+        ["14:00", "15:30"],
+        ["15:00", "16:00"],
+        ["14:15", "14:45"],
+        ["16:00", "17:00"],
+      ]) {
+        await confirmedAssignment(await lessonAt(day, startTime, endTime), monitor, "monitor");
+      }
+      await confirmedAssignment(
+        await lessonAt(dayFromToday(8), "14:00", "15:30"),
+        monitor,
+        "monitor",
+      );
+      for (const [startTime, endTime] of [
+        ["14:00", "15:30"],
+        ["15:00", "16:00"],
+      ]) {
+        await confirmedAssignment(
+          await lessonAt(dayFromToday(-7), startTime, endTime),
+          monitor,
+          "monitor",
+        );
+      }
+      await confirmedAssignment(
+        await lessonAt(day, "14:00", "15:30", { status: "cancelled" }),
+        monitor,
+        "monitor",
+      );
+      await insertAssignment(dataSource, {
+        lessonId: await lessonAt(day, "14:30", "15:30"),
+        personId: monitor.id,
+        createdById: coordinator.id,
+        status: "pending",
+      });
+      await insertAssignment(dataSource, {
+        lessonId: await lessonAt(day, "14:30", "15:30"),
+        personId: monitor.id,
+        createdById: coordinator.id,
+        status: "cancelled",
+        cancelledById: coordinator.id,
+        cancelledAt: new Date(),
+      });
+      for (const [startTime, endTime] of [
+        ["14:00", "15:30"],
+        ["14:30", "15:30"],
+      ]) {
+        await confirmedAssignment(await lessonAt(day, startTime, endTime), otherMonitor, "monitor");
+      }
+    }
+
+    it("CA4: totals.scheduleConflicts counts the overlapping pairs of the confirmed assignments from today on", async () => {
+      await monitorWithTwoConflicts();
+      await putAttendance(teacher, [{ assignmentId: monitorAssignment, status: "present" }]).expect(
+        200,
+      );
+
+      const res = await getHistory(coordinator, monitor.id).expect(200);
+
+      expect(res.body.totals).toEqual({
+        present: 1,
+        absent: 0,
+        justifiedAbsences: 0,
+        scheduleConflicts: 2,
+      });
+      // Not limited to the items: the lessons of the conflicts have no attendance.
+      expect(res.body.items).toHaveLength(1);
+      expect((await getHistory(director, otherMonitor.id).expect(200)).body.totals).toMatchObject({
+        scheduleConflicts: 1,
+      });
+    });
+
+    it("counts the conflicts of a member with no attendance yet", async () => {
+      await monitorWithTwoConflicts();
+
+      const res = await getHistory(coordinator, monitor.id).expect(200);
+
+      expect(res.body).toEqual({
+        totals: { present: 0, absent: 0, justifiedAbsences: 0, scheduleConflicts: 2 },
+        items: [],
+      });
     });
 
     it("GET /members/:id/attendance answers 403 FORBIDDEN to a member, 403 FORBIDDEN_SCOPE to a director of another department and 404 MEMBER_NOT_FOUND before the scope", async () => {
@@ -1254,7 +1368,7 @@ describe("member attendance routes (e2e)", () => {
       return item;
     }
 
-    it("CA2: coordination justifies an absence of a monitor: the list and the history show it justified, it is still an absence, and no hour entry is created", async () => {
+    it("CA2: coordination justifies an absence of a monitor; the history counts it in totals.justifiedAbsences and still in absent, and no hour entry is created", async () => {
       const attendanceId = await monitorSignedAbsent();
       const events = collectEvents();
 
@@ -1295,8 +1409,15 @@ describe("member attendance routes (e2e)", () => {
       expect(await entriesOf(lessonId)).toEqual([]);
 
       const history = (await getHistory(coordinator, monitor.id).expect(200)).body as {
+        totals: Record<string, number>;
         items: HistoryItemBody[];
       };
+      expect(history.totals).toEqual({
+        present: 0,
+        absent: 1,
+        justifiedAbsences: 1,
+        scheduleConflicts: 0,
+      });
       expect(historyItemOf(history, attendanceId)).toMatchObject({
         status: "absent",
         justified: true,
@@ -1486,6 +1607,12 @@ describe("member attendance routes (e2e)", () => {
       expect([corrected?.before?.justified, corrected?.after.justified]).toEqual([true, false]);
       expect(JSON.stringify(events)).not.toContain(NOTE);
 
+      expect((await getHistory(coordinator, monitor.id).expect(200)).body.totals).toMatchObject({
+        present: 1,
+        absent: 0,
+        justifiedAbsences: 0,
+      });
+
       const absent = await putAttendance(coordinator, [
         { assignmentId: monitorAssignment, status: "absent" },
       ]).expect(200);
@@ -1493,6 +1620,10 @@ describe("member attendance routes (e2e)", () => {
         status: "absent",
         justified: false,
         justification: null,
+      });
+      expect((await getHistory(coordinator, monitor.id).expect(200)).body.totals).toMatchObject({
+        absent: 1,
+        justifiedAbsences: 0,
       });
     });
 

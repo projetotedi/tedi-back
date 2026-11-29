@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { DataSource, In } from "typeorm";
+import { MemberScheduleConflictsService } from "@modules/assignments/services/member-schedule-conflicts.service";
 import { LessonsService, LessonStatus } from "@modules/lessons/services/lessons.service";
 import { MembersService } from "@modules/people/services/members.service";
 import { PeopleService } from "@modules/people/services/people.service";
@@ -19,9 +20,11 @@ import {
 
 /**
  * The attendance history of a member for her record (F6.4, GUS-168): the lessons she was at, and
- * missed, as teacher or monitor, each with the corrections of its attendance (GUS-180). The member
- * comes from MembersService, the lessons from LessonsService and the names of who corrected from
- * PeopleService: this module touches no table of another one.
+ * missed, as teacher or monitor, each with the corrections of its attendance (GUS-180), and the
+ * totals, with the justified absences and the schedule conflicts of her confirmed assignments
+ * (GUS-200). The member comes from MembersService, the lessons from LessonsService, the names of who
+ * corrected and justified from PeopleService and the conflicts from MemberScheduleConflictsService
+ * (the rule lives with the owner of the assignments): this module touches no table of another one.
  */
 @Injectable()
 export class MemberAttendanceHistoryService {
@@ -31,6 +34,7 @@ export class MemberAttendanceHistoryService {
     private readonly lessons: LessonsService,
     private readonly people: PeopleService,
     private readonly policy: PermissionPolicy,
+    private readonly conflicts: MemberScheduleConflictsService,
   ) {}
 
   /**
@@ -40,6 +44,12 @@ export class MemberAttendanceHistoryService {
    * totals: a cancelled lesson did not happen (RN-07), so an absence in it is not an absence. That
    * filter runs after loading, because the status lives in `lessons`; the list is not paginated, so
    * nothing is lost (risk 5 of docs/ARCHITECTURE.md section 18).
+   *
+   * `justifiedAbsences` counts the kept absences that are justified, which `absent` counts too
+   * (GUS-200). `scheduleConflicts` is not limited to the items: it is the number of overlapping pairs
+   * of the confirmed assignments of the member from today on, in ONE call to
+   * `MemberScheduleConflictsService.countScheduleConflicts`, made after the 404 and the scope, also
+   * for a member without attendance.
    *
    * Each item carries the id of its attendance (the one the justification of an absence takes,
    * GUS-200), whether the absence is justified, and the corrections of its attendance, the oldest
@@ -70,7 +80,17 @@ export class MemberAttendanceHistoryService {
     const rows = await this.dataSource
       .getRepository(MemberAttendance)
       .find({ where: { personId: member.id } });
-    if (rows.length === 0) return { totals: { present: 0, absent: 0 }, items: [] };
+    if (rows.length === 0) {
+      return {
+        totals: {
+          present: 0,
+          absent: 0,
+          justifiedAbsences: 0,
+          scheduleConflicts: await this.conflicts.countScheduleConflicts(member.id),
+        },
+        items: [],
+      };
+    }
 
     const summaries = await this.lessons.findLessonSummaries(rows.map((row) => row.lessonId));
     const lessonsById = new Map(summaries.map((lesson) => [lesson.id, lesson]));
@@ -98,10 +118,17 @@ export class MemberAttendanceHistoryService {
     const named = nameIds.length === 0 ? [] : await this.people.findRefsByIds(nameIds);
     const peopleById = new Map(named.map((person) => [person.id, person]));
 
+    const scheduleConflicts = await this.conflicts.countScheduleConflicts(member.id);
+
     return {
       totals: {
         present: kept.filter(({ row }) => row.status === MemberAttendanceStatus.PRESENT).length,
         absent: kept.filter(({ row }) => row.status === MemberAttendanceStatus.ABSENT).length,
+        justifiedAbsences: kept.filter(
+          ({ row }) =>
+            row.status === MemberAttendanceStatus.ABSENT && row.justificationReason !== null,
+        ).length,
+        scheduleConflicts,
       },
       items: kept.map(({ row, lesson }) =>
         toMemberAttendanceHistoryItem(

@@ -16,6 +16,7 @@ import { AssignmentsService } from "./services/assignments.service";
 import { ConfirmedStaffService } from "./services/confirmed-staff.service";
 import { LessonCancellationHandlerService } from "./services/lesson-cancellation-handler.service";
 import { LessonStaffCounterService } from "./services/lesson-staff-counter.service";
+import { MemberScheduleConflictsService } from "./services/member-schedule-conflicts.service";
 import { MyAssignmentsService } from "./services/my-assignments.service";
 
 @Module({
@@ -60,11 +61,14 @@ import { MyAssignmentsService } from "./services/my-assignments.service";
     LessonStaffCounterService,
     LessonCancellationHandlerService,
     ConfirmedStaffService,
+    MemberScheduleConflictsService,
     Clock,
   ],
   // The attendance reads the confirmed assignments of a lesson (ConfirmedStaffService): the members
   // whose attendance is signed (GUS-168), and the confirmed teacher and monitors who take the roll
-  // call of the students, the scope `allocated` of attendance.takeStudents (GUS-166).
-  exports: [ConfirmedStaffService],
+  // call of the students, the scope `allocated` of attendance.takeStudents (GUS-166). It also reads
+  // how many confirmed assignments of a member overlap in time, for the totals of her history
+  // (MemberScheduleConflictsService, GUS-200): the rule lives with the owner of the assignments.
+  exports: [ConfirmedStaffService, MemberScheduleConflictsService],
 })
 export class AssignmentsModule {}
