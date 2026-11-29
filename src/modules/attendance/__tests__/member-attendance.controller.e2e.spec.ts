@@ -1532,6 +1532,36 @@ describe("member attendance routes (e2e)", () => {
       }
     });
 
+    it("answers 400 VALIDATION_FAILED for an invalid body before the 404 of a malformed id, and 404 for a malformed id with a valid body", async () => {
+      const invalid = await justify(coordinator, "not-a-uuid", {
+        reason: "sick",
+        note: "x".repeat(501),
+      }).expect(400);
+
+      expect(invalid.body).toEqual({
+        statusCode: 400,
+        error: "VALIDATION_FAILED",
+        message: "Bad request.",
+        details: [
+          {
+            field: "reason",
+            message: "reason must be one of the following values: health, other",
+          },
+          {
+            field: "note",
+            message: "note must be shorter than or equal to 500 characters",
+          },
+        ],
+      });
+
+      const valid = await justify(coordinator, "not-a-uuid", { reason: "health" }).expect(404);
+      expect(valid.body).toEqual({
+        statusCode: 404,
+        error: "MEMBER_ATTENDANCE_NOT_FOUND",
+        message: "Member attendance not found.",
+      });
+    });
+
     it("answers 400 VALIDATION_FAILED with the field for a reason outside the enum, a missing reason and a note of 501 characters, and writes nothing", async () => {
       const attendanceId = await monitorSignedAbsent();
       const fieldsOf = (body: { details?: Array<{ field: string }> }): string[] =>
