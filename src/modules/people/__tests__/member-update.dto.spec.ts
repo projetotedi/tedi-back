@@ -21,6 +21,7 @@ const NEVER_NULL_FIELDS = [
   "departmentId",
   "mainFunction",
   "joinedAt",
+  "volunteerTermUrl",
 ];
 
 const NEVER_NULL_TEXT_FIELDS = [
@@ -34,6 +35,7 @@ const NEVER_NULL_TEXT_FIELDS = [
   "className",
   "departmentId",
   "mainFunction",
+  "volunteerTermUrl",
 ];
 
 function fieldsOf(errors: ValidationError[]): string[] {
@@ -105,7 +107,7 @@ describe("UpdateMemberDto", () => {
     });
   });
 
-  it("reports null on every never-null field: name, ra, email, birthDate, cpf, phone, institutionalEmail, course, semester, className, departmentId, mainFunction, joinedAt", async () => {
+  it("reports null on every never-null field: name, ra, email, birthDate, cpf, phone, institutionalEmail, course, semester, className, departmentId, mainFunction, joinedAt, volunteerTermUrl", async () => {
     for (const field of NEVER_NULL_FIELDS) {
       expect((await checkUpdate({ [field]: null })).fields).toEqual([field]);
     }
@@ -117,13 +119,12 @@ describe("UpdateMemberDto", () => {
     }
   });
 
-  it("accepts null and blank to clear address, city, state and volunteerTermUrl", async () => {
+  it("accepts null and blank to clear address, city and state", async () => {
     for (const cleared of [null, "", "   "]) {
       const { dto, errors } = await checkUpdate({
         address: cleared,
         city: cleared,
         state: cleared,
-        volunteerTermUrl: cleared,
       });
 
       expect(errors).toHaveLength(0);
@@ -131,7 +132,6 @@ describe("UpdateMemberDto", () => {
         address: null,
         city: null,
         state: null,
-        volunteerTermUrl: null,
       });
     }
   });

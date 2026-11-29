@@ -747,6 +747,35 @@ describe("InvitesController (e2e)", () => {
       await request(app.getHttpServer()).get(`/auth/invites/${token}`).expect(200);
     });
 
+    it.each([
+      ["without the volunteer term", undefined],
+      ["with a blank volunteer term", "   "],
+    ])(
+      "400 VALIDATION_FAILED with field registration.volunteerTermUrl %s, invite not consumed",
+      async (_, volunteerTermUrl) => {
+        const coord = await createCoordinator();
+        const token = await createInviteToken(coord);
+
+        const res = await request(app.getHttpServer())
+          .post("/auth/invites/accept")
+          .send({
+            token,
+            password: "Senha@123",
+            registration: buildRegistration({ volunteerTermUrl }),
+          })
+          .expect(400);
+
+        expect(res.body.error).toBe("VALIDATION_FAILED");
+        const fields = (res.body.details as Array<{ field: string }>).map((d) => d.field);
+        expect(fields).toEqual(["registration.volunteerTermUrl"]);
+        await request(app.getHttpServer()).get(`/auth/invites/${token}`).expect(200);
+        const created = (await dataSource.query(
+          "SELECT count(*) FROM people WHERE ra = 'a2210001'",
+        )) as Array<{ count: string }>;
+        expect(Number(created[0].count)).toBe(0);
+      },
+    );
+
     it("400 DEPARTMENT_NOT_FOUND for an unknown departmentId, invite not consumed", async () => {
       const coord = await createCoordinator();
       const token = await createInviteToken(coord);

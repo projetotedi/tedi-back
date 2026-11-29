@@ -383,7 +383,6 @@ describe("MembersService", () => {
         city: undefined,
         state: undefined,
         departmentId: undefined,
-        volunteerTermUrl: undefined,
       };
 
       await service.submitFromInvite(manager as unknown as EntityManager, required);
@@ -394,7 +393,8 @@ describe("MembersService", () => {
         city: null,
         state: null,
         departmentId: null,
-        volunteerTermUrl: null,
+        // Required since the QA of 28/11: stored as sent.
+        volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
       });
       expect(departments.exists).not.toHaveBeenCalled();
     });
@@ -2043,10 +2043,10 @@ describe("MembersService", () => {
       });
     });
 
-    it("keeps omitted fields and clears address, city, state and volunteerTermUrl with null", async () => {
+    it("keeps omitted fields and clears address, city and state with null", async () => {
       await service.updateMember(
         PERSON_ID,
-        body({ address: null, city: null, state: null, volunteerTermUrl: null }),
+        body({ address: null, city: null, state: null }),
         COORDINATOR,
       );
 
@@ -2054,7 +2054,8 @@ describe("MembersService", () => {
         address: null,
         city: null,
         state: null,
-        volunteerTermUrl: null,
+        // Not sent: the term stays.
+        volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
         cpf: "52998224725",
         institutionalEmail: "ana.torres@example.edu",
         course: "Sistemas de Informação",

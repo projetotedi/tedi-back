@@ -833,7 +833,7 @@ export class MembersService {
       profile.semester = input.semester;
       profile.className = input.className;
       profile.departmentId = departmentId;
-      profile.volunteerTermUrl = input.volunteerTermUrl ?? null;
+      profile.volunteerTermUrl = input.volunteerTermUrl;
       profile.mainFunction = null;
       profile.joinedAt = null;
       profile.submittedAt = this.clock.now();

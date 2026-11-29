@@ -26,7 +26,8 @@ import { normalizePhone, PHONE_DIGITS } from "../validators/phone";
  * MembersService.submitFromInvite.
  *
  * Required: name, ra, personalEmail, birthDate, cpf, phone, institutionalEmail, course,
- * semester and className. Address, city, state, department and the volunteer term are optional.
+ * semester, className and the volunteer term (no one signs up without the signed term, QA of
+ * 28/11). Address, city, state and department are optional.
  * CPF, address and phone are personal data (RNF-13/14): never logged, never in events.
  */
 export class MemberRegistrationFormDto {
@@ -167,16 +168,15 @@ export class MemberRegistrationFormDto {
   @IsUUID("all")
   departmentId?: string | null;
 
-  @ApiPropertyOptional({
+  @ApiProperty({
     type: String,
-    nullable: true,
     maxLength: 500,
     example: "https://drive.google.com/file/d/exemplo/view",
-    description: "Link to the volunteer term in Drive (RF-011). HTTPS only.",
+    description:
+      "Link to the signed volunteer term in Drive (RF-011). HTTPS only. Required: no one signs up without it.",
   })
-  @IsOptional()
   @Transform(trimToNull)
   @IsUrl({ protocols: ["https"], require_protocol: true })
   @MaxLength(500)
-  volunteerTermUrl?: string | null;
+  volunteerTermUrl!: string;
 }

@@ -40,6 +40,7 @@ const REQUIRED_FORM = {
   course: "Sistemas de Informação",
   semester: 7,
   className: "SI-2024-N",
+  volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
 };
 
 const VALID_APPROVAL = {
@@ -91,7 +92,7 @@ describe("MemberRegistrationFormDto", () => {
     });
   });
 
-  it("accepts only the required fields: address, city, state, departmentId and volunteerTermUrl are optional", async () => {
+  it("accepts only the required fields: address, city, state and departmentId are optional", async () => {
     const { dto, errors } = await checkForm(REQUIRED_FORM);
 
     expect(errors).toHaveLength(0);
@@ -99,7 +100,6 @@ describe("MemberRegistrationFormDto", () => {
     expect(dto.city).toBeUndefined();
     expect(dto.state).toBeUndefined();
     expect(dto.departmentId).toBeUndefined();
-    expect(dto.volunteerTermUrl).toBeUndefined();
 
     // null and "" mean "not informed" for the optional text fields.
     const cleared = await checkForm({
@@ -108,15 +108,24 @@ describe("MemberRegistrationFormDto", () => {
       city: "   ",
       state: null,
       departmentId: null,
-      volunteerTermUrl: "",
     });
     expect(cleared.errors).toHaveLength(0);
     expect(cleared.dto.address).toBeNull();
     expect(cleared.dto.city).toBeNull();
-    expect(cleared.dto.volunteerTermUrl).toBeNull();
   });
 
-  it("reports each required field when missing: name, ra, personalEmail, birthDate, cpf, phone, institutionalEmail, course, semester, className", async () => {
+  it("reports volunteerTermUrl when it is missing, null or blank: no one signs up without the term", async () => {
+    const { volunteerTermUrl: _omitted, ...withoutTerm } = REQUIRED_FORM;
+    expect((await checkForm(withoutTerm)).fields).toEqual(["volunteerTermUrl"]);
+
+    for (const volunteerTermUrl of [null, "", "   "]) {
+      expect((await checkForm({ ...REQUIRED_FORM, volunteerTermUrl })).fields).toEqual([
+        "volunteerTermUrl",
+      ]);
+    }
+  });
+
+  it("reports each required field when missing: name, ra, personalEmail, birthDate, cpf, phone, institutionalEmail, course, semester, className, volunteerTermUrl", async () => {
     const { fields } = await checkForm({});
 
     expect(fields).toEqual(
@@ -131,6 +140,7 @@ describe("MemberRegistrationFormDto", () => {
         "course",
         "semester",
         "className",
+        "volunteerTermUrl",
       ].sort(),
     );
 
