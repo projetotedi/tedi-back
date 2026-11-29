@@ -22,8 +22,9 @@ import { MyAssignmentsService } from "./services/my-assignments.service";
   // As docs/ARCHITECTURE.md section 3 draws it (lessons <- assignments, people <- assignments):
   // - LessonsModule: the lesson an assignment is made for (LessonsService.getLessonSummary and
   //   findLessonSummaries), the registry where the counter of the confirmed staff plugs in
-  //   (LessonCoverageRegistry) and, for the applications (GUS-160), the agenda with the class of each
-  //   lesson (LessonListingService.findAgendaBetween and findAgendaByIds). Whether the class of the
+  //   (LessonCoverageRegistry) and, for the applications (GUS-160) and the list of a member
+  //   (GUS-200), the agenda with the class of each lesson (LessonListingService.findAgendaBetween and
+  //   findAgendaByIds). Whether the class of the
   //   lesson is active comes through it too (GUS-178): getLessonWithClassActivity for the two writes
   //   that create, and `classActive` on the agenda. For the cancellation of a lesson (GUS-179), the
   //   registry where what ends its assignments plugs in (LessonCancellationRegistry). The arrow is

@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { DataSource, EntityManager } from "typeorm";
+import { LessonListingService } from "@modules/lessons/services/lesson-listing.service";
 import { LessonsService, LessonStatus } from "@modules/lessons/services/lessons.service";
 import { PersonRefDto } from "@modules/people/dto/person-ref.response.dto";
 import { MembersService } from "@modules/people/services/members.service";
@@ -61,7 +62,8 @@ type CancelOutcome =
  * member are another card (GUS-160).
  *
  * Every write runs in a transaction and the audit event goes out after the commit, only when
- * something changed. The lesson is read through `LessonsService` and the member through
+ * something changed. The lesson is read through `LessonsService` (the lessons of the list of a
+ * member, with their class, through `LessonListingService`) and the member through
  * `MembersService`: this module touches no table of another one. The note of an assignment is free
  * text (RNF-13): it is never in an event, and only who can manage assignments (`assignments.create`)
  * reads it. The writes need that permission already; the list of a lesson, which every profile
@@ -98,6 +100,7 @@ export class AssignmentsService {
     private readonly eventEmitter: EventEmitter2,
     private readonly clock: Clock,
     private readonly lessons: LessonsService,
+    private readonly listing: LessonListingService,
     private readonly members: MembersService,
     private readonly people: PeopleService,
     private readonly policy: PermissionPolicy,
@@ -410,11 +413,12 @@ export class AssignmentsService {
 
   /**
    * The assignments of a member, every status, each with the lesson it is for (id, title, day,
-   * times and status of the lesson) and why the system ended it (`statusReason`, GUS-179); a pending
-   * application of a lesson before today is answered as `expired`. The latest lesson first: by day,
-   * then by start time, both descending, then the newest assignment first. Not paginated, and
-   * without the class or the course of the lesson (they would need the other modules). The lessons
-   * come from ONE call to `LessonsService.findLessonSummaries`.
+   * times, status and class of the lesson, GUS-200) and why the system ended it (`statusReason`,
+   * GUS-179); a pending application of a lesson before today is answered as `expired`. The latest
+   * lesson first: by day, then by start time, both descending, then the newest assignment first. Not
+   * paginated, and without the course of the lesson. The lessons and their classes come from ONE
+   * call to `LessonListingService.findAgendaByIds`, which reads any status and the archived classes
+   * too.
    *
    * 404 MEMBER_NOT_FOUND for an id that is not a member: unknown, malformed, or a person with neither
    * an access role nor a member profile. That comes BEFORE the scope check. Scope (`members.view`):
@@ -438,10 +442,10 @@ export class AssignmentsService {
       .find({ where: { personId: member.id } });
     if (assignments.length === 0) return [];
 
-    const summaries = await this.lessons.findLessonSummaries(
+    const agenda = await this.listing.findAgendaByIds(
       assignments.map((assignment) => assignment.lessonId),
     );
-    const lessonsById = new Map(summaries.map((lesson) => [lesson.id, lesson]));
+    const lessonsById = new Map(agenda.map((lesson) => [lesson.id, lesson]));
     const today = todayInAppTimeZone(this.clock.now());
 
     // An assignment whose lesson is gone (a lesson is never deleted, so this is a row of the past

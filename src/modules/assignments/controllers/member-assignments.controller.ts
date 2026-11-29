@@ -42,7 +42,7 @@ export class MemberAssignmentsController {
     type: MemberAssignmentResponseDto,
     isArray: true,
     description:
-      "Every assignment of the member, whatever its status, each with its lesson (id, title, day, times and status), the latest lesson first. Not paginated.",
+      "Every assignment of the member, whatever its status, each with its lesson (id, title, day, times, status and class), the latest lesson first. Not paginated.",
   })
   @ApiForbiddenResponse({ type: ApiErrorDto, description: "FORBIDDEN | FORBIDDEN_SCOPE" })
   @ApiNotFoundResponse({ type: ApiErrorDto, description: "MEMBER_NOT_FOUND" })

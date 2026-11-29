@@ -4,6 +4,10 @@ import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Test } from "@nestjs/testing";
 import { DataSource, QueryFailedError } from "typeorm";
 import {
+  LessonAgendaRef,
+  LessonListingService,
+} from "@modules/lessons/services/lesson-listing.service";
+import {
   LessonsService,
   LessonStatus,
   LessonSummary,
@@ -135,6 +139,23 @@ function buildLessonWithClass(
   };
 }
 
+function buildAgendaRef(overrides: Partial<LessonAgendaRef> = {}): LessonAgendaRef {
+  return {
+    id: LESSON_ID,
+    title: "Teclado, mouse e janelas",
+    sequenceOrder: 3,
+    date: "2026-03-10",
+    startTime: "14:00",
+    endTime: "15:30",
+    location: "Laboratório 2",
+    status: LessonStatus.PLANNED,
+    expectedMonitors: 2,
+    classActive: true,
+    class: { id: CLASS_ID, code: "INFO-A", name: "Informática Básica, turma A" },
+    ...overrides,
+  };
+}
+
 function buildMember(overrides: Partial<MemberSummary> = {}): MemberSummary {
   return {
     id: PERSON_ID,
@@ -180,7 +201,7 @@ describe("AssignmentsService", () => {
     hasConfirmedTeacher: boolean;
     people: PersonRefDto[];
     assignmentsFound: LessonAssignment[];
-    lessonSummaries: LessonSummary[];
+    agenda: LessonAgendaRef[];
   };
 
   const manager = {
@@ -199,6 +220,7 @@ describe("AssignmentsService", () => {
     getLessonWithClassActivity: jest.fn(),
     findLessonSummaries: jest.fn(),
   };
+  const listing = { findAgendaByIds: jest.fn() };
   const members = { getMemberSummary: jest.fn() };
   const people = { findRefsByIds: jest.fn() };
 
@@ -227,7 +249,7 @@ describe("AssignmentsService", () => {
       hasConfirmedTeacher: false,
       people: [{ id: PERSON_ID, name: "Monitor Um" }],
       assignmentsFound: [],
-      lessonSummaries: [],
+      agenda: [],
     };
 
     manager.create.mockImplementation((target: new () => object, data: Record<string, unknown>) =>
@@ -287,9 +309,9 @@ describe("AssignmentsService", () => {
       order.push("get-lesson");
       return state.lessonWithClass;
     });
-    lessons.findLessonSummaries.mockImplementation(async () => {
-      order.push("find-lessons");
-      return state.lessonSummaries;
+    listing.findAgendaByIds.mockImplementation(async () => {
+      order.push("find-agenda");
+      return state.agenda;
     });
     members.getMemberSummary.mockImplementation(async () => {
       order.push("get-member");
@@ -309,6 +331,7 @@ describe("AssignmentsService", () => {
         { provide: EventEmitter2, useValue: eventEmitter },
         { provide: Clock, useValue: clock },
         { provide: LessonsService, useValue: lessons },
+        { provide: LessonListingService, useValue: listing },
         { provide: MembersService, useValue: members },
         { provide: PeopleService, useValue: people },
         { provide: PermissionPolicy, useValue: policy },
@@ -1710,10 +1733,10 @@ describe("AssignmentsService", () => {
         lessonId: THIRD_LESSON_ID,
       });
       state.assignmentsFound = [early, late, middle];
-      state.lessonSummaries = [
-        buildLesson({ id: LESSON_ID, date: "2026-03-10", title: "Primeira" }),
-        buildLesson({ id: OTHER_LESSON_ID, date: "2026-03-24", title: "Terceira" }),
-        buildLesson({ id: THIRD_LESSON_ID, date: "2026-03-17", title: "Segunda" }),
+      state.agenda = [
+        buildAgendaRef({ id: LESSON_ID, date: "2026-03-10", title: "Primeira" }),
+        buildAgendaRef({ id: OTHER_LESSON_ID, date: "2026-03-24", title: "Terceira" }),
+        buildAgendaRef({ id: THIRD_LESSON_ID, date: "2026-03-17", title: "Segunda" }),
       ];
 
       const result = await service.listByMember(PERSON_ID, COORDINATOR);
@@ -1728,6 +1751,7 @@ describe("AssignmentsService", () => {
           startTime: "14:00",
           endTime: "15:30",
           status: LessonStatus.PLANNED,
+          class: { id: CLASS_ID, code: "INFO-A", name: "Informática Básica, turma A" },
         },
         role: AssignmentRole.TEACHER,
         status: AssignmentStatus.CONFIRMED,
@@ -1760,10 +1784,10 @@ describe("AssignmentsService", () => {
         cancelledById: ACTOR_ID,
       });
       state.assignmentsFound = [morning, older, afternoon, newer];
-      state.lessonSummaries = [
-        buildLesson({ id: LESSON_ID, date: "2026-03-10", startTime: "08:00", endTime: "09:30" }),
-        buildLesson({ id: OTHER_LESSON_ID, date: "2026-03-10", startTime: "14:00" }),
-        buildLesson({ id: THIRD_LESSON_ID, date: "2026-03-03", startTime: "10:00" }),
+      state.agenda = [
+        buildAgendaRef({ id: LESSON_ID, date: "2026-03-10", startTime: "08:00", endTime: "09:30" }),
+        buildAgendaRef({ id: OTHER_LESSON_ID, date: "2026-03-10", startTime: "14:00" }),
+        buildAgendaRef({ id: THIRD_LESSON_ID, date: "2026-03-03", startTime: "10:00" }),
       ];
 
       const result = await service.listByMember(PERSON_ID, COORDINATOR);
@@ -1776,20 +1800,18 @@ describe("AssignmentsService", () => {
       ]);
     });
 
-    it("asks for the lessons in ONE call, with the ids of all the assignments", async () => {
+    it("reads the lessons with their class in ONE call to findAgendaByIds", async () => {
       state.assignmentsFound = [
         buildAssignment({ id: "01999a3e-7c1b-7000-8000-0000000000a1", lessonId: LESSON_ID }),
         buildAssignment({ id: "01999a3e-7c1b-7000-8000-0000000000a2", lessonId: OTHER_LESSON_ID }),
       ];
-      state.lessonSummaries = [
-        buildLesson({ id: LESSON_ID }),
-        buildLesson({ id: OTHER_LESSON_ID }),
-      ];
+      state.agenda = [buildAgendaRef({ id: LESSON_ID }), buildAgendaRef({ id: OTHER_LESSON_ID })];
 
       await service.listByMember(PERSON_ID, COORDINATOR);
 
-      expect(lessons.findLessonSummaries).toHaveBeenCalledTimes(1);
-      expect(lessons.findLessonSummaries).toHaveBeenCalledWith([LESSON_ID, OTHER_LESSON_ID]);
+      expect(listing.findAgendaByIds).toHaveBeenCalledTimes(1);
+      expect(listing.findAgendaByIds).toHaveBeenCalledWith([LESSON_ID, OTHER_LESSON_ID]);
+      expect(lessons.findLessonSummaries).not.toHaveBeenCalled();
       expect(assignmentRepository.find).toHaveBeenCalledWith({ where: { personId: PERSON_ID } });
     });
 
@@ -1807,9 +1829,9 @@ describe("AssignmentsService", () => {
           cancelledById: ACTOR_ID,
         }),
       ];
-      state.lessonSummaries = [
-        buildLesson({ id: LESSON_ID, date: "2026-03-10" }),
-        buildLesson({ id: OTHER_LESSON_ID, date: "2026-03-17" }),
+      state.agenda = [
+        buildAgendaRef({ id: LESSON_ID, date: "2026-03-10" }),
+        buildAgendaRef({ id: OTHER_LESSON_ID, date: "2026-03-17" }),
       ];
 
       const result = await service.listByMember(PERSON_ID, COORDINATOR);
@@ -1825,7 +1847,7 @@ describe("AssignmentsService", () => {
         buildAssignment({ id: "01999a3e-7c1b-7000-8000-0000000000a1", lessonId: LESSON_ID }),
         buildAssignment({ id: "01999a3e-7c1b-7000-8000-0000000000a2", lessonId: OTHER_LESSON_ID }),
       ];
-      state.lessonSummaries = [buildLesson({ id: LESSON_ID })];
+      state.agenda = [buildAgendaRef({ id: LESSON_ID })];
 
       const result = await service.listByMember(PERSON_ID, COORDINATOR);
 
@@ -1837,12 +1859,12 @@ describe("AssignmentsService", () => {
 
       await expect(service.listByMember(PERSON_ID, COORDINATOR)).resolves.toEqual([]);
 
-      expect(lessons.findLessonSummaries).not.toHaveBeenCalled();
+      expect(listing.findAgendaByIds).not.toHaveBeenCalled();
     });
 
     it("shows no note and no member data: the item is the lesson, the role, the status and the source", async () => {
       state.assignmentsFound = [buildAssignment({ note: NOTE })];
-      state.lessonSummaries = [buildLesson()];
+      state.agenda = [buildAgendaRef()];
 
       const [item] = await service.listByMember(PERSON_ID, COORDINATOR);
 
@@ -1873,9 +1895,9 @@ describe("AssignmentsService", () => {
           statusReason: AssignmentStatusReason.LESSON_CANCELLED,
         }),
       ];
-      state.lessonSummaries = [
-        buildLesson({ id: LESSON_ID, date: PAST_DAY }),
-        buildLesson({ id: OTHER_LESSON_ID, date: "2026-03-17", status: LessonStatus.CANCELLED }),
+      state.agenda = [
+        buildAgendaRef({ id: LESSON_ID, date: PAST_DAY }),
+        buildAgendaRef({ id: OTHER_LESSON_ID, date: "2026-03-17", status: LessonStatus.CANCELLED }),
       ];
 
       const result = await service.listByMember(PERSON_ID, COORDINATOR);
@@ -1888,7 +1910,7 @@ describe("AssignmentsService", () => {
 
     it("takes no transaction, no lock and emits no event", async () => {
       state.assignmentsFound = [buildAssignment()];
-      state.lessonSummaries = [buildLesson()];
+      state.agenda = [buildAgendaRef()];
 
       await service.listByMember(PERSON_ID, COORDINATOR);
 
