@@ -2,7 +2,7 @@
   "components": {
     "schemas": {
       "AbsenceJustificationReason": {
-        "description": "Why the student missed the lesson: health or other (the note says more). The front translates by the value.",
+        "description": "Why the person missed the lesson: health or other (the note says more). The front translates by the value.",
         "enum": [
           "health",
           "other"
@@ -39,7 +39,7 @@
                 "$ref": "#/components/schemas/AbsenceJustificationReason"
               }
             ],
-            "description": "Why the student missed the lesson: health or other (the note says more). The front translates by the value.",
+            "description": "Why the person missed the lesson: health or other (the note says more). The front translates by the value.",
             "example": "health"
           }
         },
@@ -305,6 +305,14 @@
       },
       "AssignmentLessonRefDto": {
         "properties": {
+          "class": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AssignmentClassRefDto"
+              }
+            ],
+            "description": "The class of the lesson (GUS-200)."
+          },
           "date": {
             "example": "2026-03-10",
             "format": "date",
@@ -345,14 +353,20 @@
           "date",
           "startTime",
           "endTime",
-          "status"
+          "status",
+          "class"
         ],
         "type": "object"
       },
       "AssignmentLessonResponseDto": {
         "properties": {
           "class": {
-            "$ref": "#/components/schemas/AssignmentClassRefDto"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AssignmentClassRefDto"
+              }
+            ],
+            "description": "The class of the lesson (GUS-200)."
           },
           "date": {
             "example": "2026-03-10",
@@ -406,9 +420,9 @@
           "startTime",
           "endTime",
           "status",
+          "class",
           "sequenceOrder",
-          "location",
-          "class"
+          "location"
         ],
         "type": "object"
       },
@@ -3674,7 +3688,7 @@
         "description": "The justification of an absence: why, and optionally a note. Justifying again replaces it; the same reason and note change nothing. The absence stays an absence.",
         "properties": {
           "note": {
-            "description": "A note about the absence. Optional; trimmed, and empty becomes null. Omitted or empty, it clears the note of a previous justification: justifying replaces it as a whole. It may carry health data: it never goes to an event, and only whoever takes the roll call of the lesson reads it.",
+            "description": "A note about the absence. Optional; trimmed, and empty becomes null. Omitted or empty, it clears the note of a previous justification: justifying replaces it as a whole. It may carry health data: it never goes to an event, and only some read it: of a student, whoever takes the roll call of the lesson; of a member, whoever can correct attendance.",
             "example": "Consulta médica marcada.",
             "maxLength": 500,
             "nullable": true,
@@ -3686,7 +3700,7 @@
                 "$ref": "#/components/schemas/AbsenceJustificationReason"
               }
             ],
-            "description": "Why the student missed the lesson: health or other (the note says more). The front translates by the value.",
+            "description": "Why the person missed the lesson: health or other (the note says more). The front translates by the value.",
             "example": "health"
           }
         },
@@ -5151,6 +5165,12 @@
       },
       "MemberAttendanceHistoryItemResponseDto": {
         "properties": {
+          "attendanceId": {
+            "description": "The id of the attendance, the one PATCH /member-attendance/:id/justify takes (GUS-200).",
+            "example": "01952ef7-0000-7000-8000-000000000016",
+            "format": "uuid",
+            "type": "string"
+          },
           "confirmedAt": {
             "description": "When it was signed the last time (the first signature or a correction).",
             "example": "2026-03-10T18:30:00.000Z",
@@ -5163,6 +5183,21 @@
               "$ref": "#/components/schemas/MemberAttendanceCorrectionResponseDto"
             },
             "type": "array"
+          },
+          "justification": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AbsenceJustificationResponseDto"
+              }
+            ],
+            "description": "Null when not justified, or when the caller cannot correct attendance (it may carry health data): read justified.",
+            "nullable": true,
+            "type": "object"
+          },
+          "justified": {
+            "description": "Whether the absence is justified (GUS-200). False for a presence. Always told, also to whoever does not see the justification itself.",
+            "example": false,
+            "type": "boolean"
           },
           "lesson": {
             "$ref": "#/components/schemas/AttendanceLessonRefResponseDto"
@@ -5178,9 +5213,12 @@
           }
         },
         "required": [
+          "attendanceId",
           "lesson",
           "status",
           "confirmedAt",
+          "justified",
+          "justification",
           "corrections"
         ],
         "type": "object"
@@ -5205,12 +5243,19 @@
         "type": "object"
       },
       "MemberAttendanceResponseDto": {
-        "description": "A confirmed assignment of the lesson, the teacher first, with the attendance of its member and the corrections of it. status, confirmedBy, confirmedAt and hourEntryId are null while the attendance is not signed.",
+        "description": "A confirmed assignment of the lesson, the teacher first, with the attendance of its member, whether its absence is justified and the corrections of it. attendanceId, status, confirmedBy, confirmedAt and hourEntryId are null while the attendance is not signed.",
         "properties": {
           "assignmentId": {
             "description": "The confirmed assignment of the line: the id the PUT takes in assignmentId.",
             "example": "01952ef7-0000-7000-8000-000000000006",
             "format": "uuid",
+            "type": "string"
+          },
+          "attendanceId": {
+            "description": "The id of the attendance, the one PATCH /member-attendance/:id/justify takes (GUS-200). Null while it is not signed.",
+            "example": "01952ef7-0000-7000-8000-000000000016",
+            "format": "uuid",
+            "nullable": true,
             "type": "string"
           },
           "confirmedAt": {
@@ -5244,6 +5289,21 @@
             "nullable": true,
             "type": "string"
           },
+          "justification": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AbsenceJustificationResponseDto"
+              }
+            ],
+            "description": "Null when not justified, or when the caller cannot correct attendance (it may carry health data): read justified.",
+            "nullable": true,
+            "type": "object"
+          },
+          "justified": {
+            "description": "Whether the absence is justified (GUS-200). False while it is not signed or for a presence. Always told, also to whoever does not see the justification itself.",
+            "example": false,
+            "type": "boolean"
+          },
           "person": {
             "allOf": [
               {
@@ -5275,12 +5335,15 @@
         },
         "required": [
           "assignmentId",
+          "attendanceId",
           "person",
           "role",
           "status",
           "confirmedBy",
           "confirmedAt",
           "hourEntryId",
+          "justified",
+          "justification",
           "corrections"
         ],
         "type": "object"
@@ -5299,14 +5362,26 @@
             "example": 1,
             "type": "integer"
           },
+          "justifiedAbsences": {
+            "description": "How many of the absences are justified (GUS-200). They are counted in absent too, and generate no hours.",
+            "example": 1,
+            "type": "integer"
+          },
           "present": {
             "example": 12,
+            "type": "integer"
+          },
+          "scheduleConflicts": {
+            "description": "How many pairs of the confirmed assignments of the member overlap in time, in lessons from today on (America/Sao_Paulo) that are not cancelled: the same day and the half-open intervals [start, end). An alert only (RF-052): nothing is blocked and no assignment is refused. Not limited to the items of this history.",
+            "example": 0,
             "type": "integer"
           }
         },
         "required": [
           "present",
-          "absent"
+          "absent",
+          "justifiedAbsences",
+          "scheduleConflicts"
         ],
         "type": "object"
       },
@@ -5680,6 +5755,13 @@
           "member": {
             "$ref": "#/components/schemas/MemberRefDto"
           },
+          "planningCapMinutes": {
+            "description": "The monthly cap of planning hours of a member, in minutes (RF-069): an alert only, nothing is blocked. The same for every member and every period asked; the front compares it with the planning of a month (bankMinutes plus pendingMinutes of the category planning). Null when no cap is configured.",
+            "example": 1200,
+            "minimum": 1,
+            "nullable": true,
+            "type": "integer"
+          },
           "summary": {
             "allOf": [
               {
@@ -5692,6 +5774,7 @@
         "required": [
           "member",
           "summary",
+          "planningCapMinutes",
           "entries"
         ],
         "type": "object"
@@ -15588,7 +15671,7 @@
                 }
               }
             },
-            "description": "The confirmed assignments of the lesson, the teacher first, each with the attendance of its member, who signed it, the hour entry it generated and its corrections; the reason of a correction only for whoever can correct attendance. An attendance not signed yet has status, confirmedBy, confirmedAt and hourEntryId null and no corrections. Not paginated."
+            "description": "The confirmed assignments of the lesson, the teacher first, each with the attendance of its member and its id, who signed it, the hour entry it generated, whether the absence is justified and its corrections; the reason of a correction and the justification only for whoever can correct attendance. An attendance not signed yet has attendanceId, status, confirmedBy, confirmedAt and hourEntryId null, justified false and no corrections. Not paginated."
           },
           "400": {
             "content": {
@@ -15681,7 +15764,7 @@
                 }
               }
             },
-            "description": "The attendance of the lesson after the commit, the same list as the GET, with the corrections (the reason only for whoever can correct attendance). All or none: any error writes nothing."
+            "description": "The attendance of the lesson after the commit, the same list as the GET, with the corrections (the reason and the justification only for whoever can correct attendance). A correction to present clears the justification of the absence. All or none: any error writes nothing."
           },
           "400": {
             "content": {
@@ -16749,6 +16832,111 @@
         ]
       }
     },
+    "/member-attendance/{id}/justify": {
+      "patch": {
+        "operationId": "justifyMemberAbsence",
+        "parameters": [
+          {
+            "description": "Id of the attendance of the member: attendanceId of the list of the lesson or of the history of the member.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JustifyAbsenceDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MemberAttendanceResponseDto"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The attendance of the lesson of the absence after the commit, the same list as GET /lessons/:id/attendance/members, with the justification. The same reason and note again change nothing. The absence stays an absence and generates no hours."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "VALIDATION_FAILED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "FORBIDDEN | SELF_ATTENDANCE_NOT_ALLOWED"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "MEMBER_ATTENDANCE_NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "LESSON_CANCELLED | MEMBER_ATTENDANCE_NOT_ABSENT"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "attendance"
+        ]
+      }
+    },
     "/member-registrations": {
       "get": {
         "operationId": "listMemberRegistrations",
@@ -17716,7 +17904,7 @@
                 }
               }
             },
-            "description": "Every assignment of the member, whatever its status, each with its lesson (id, title, day, times and status), the latest lesson first. Not paginated."
+            "description": "Every assignment of the member, whatever its status, each with its lesson (id, title, day, times, status and class), the latest lesson first. Not paginated."
           },
           "400": {
             "content": {
