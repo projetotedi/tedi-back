@@ -102,7 +102,11 @@ describe("EnrollmentListingService", () => {
   const students = { listStudentEntries: jest.fn(), findStudentSummaries: jest.fn() };
   const courses = { getCourseSummaries: jest.fn() };
   const policy = { can: jest.fn() };
-  const attendance = { attendanceRates: jest.fn(), countAttendance: jest.fn() };
+  const attendance = {
+    attendanceRates: jest.fn(),
+    historyAttendanceRates: jest.fn(),
+    countAttendance: jest.fn(),
+  };
 
   function queriesWith(fragment: string): Array<[string, unknown[]]> {
     return dataSource.query.mock.calls.filter(([sql]: [string]) => sql.includes(fragment));
@@ -137,6 +141,7 @@ describe("EnrollmentListingService", () => {
     policy.can.mockReturnValue(true);
     // No reader registered, or no roll call recorded: the registry answers an empty map.
     attendance.attendanceRates.mockResolvedValue(new Map());
+    attendance.historyAttendanceRates.mockResolvedValue({ byEnrollment: new Map(), overall: null });
     attendance.countAttendance.mockResolvedValue(0);
 
     const moduleRef = await Test.createTestingModule({
@@ -477,6 +482,7 @@ describe("EnrollmentListingService", () => {
           { courseId: BASIC_ID, name: "Informática Básica", completedAt: "2026-06-27" },
         ],
         firstEnrollmentAt: ENROLLED_AT,
+        attendanceRate: null,
       });
 
       // A course the catalog does not answer is a broken invariant (the foreign key keeps it).
@@ -484,7 +490,7 @@ describe("EnrollmentListingService", () => {
       await expect(service.listStudentEnrollments(ANA)).rejects.toThrow("of a class is gone");
     });
 
-    it("fills attendanceRate of every enrollment of the history of a student with one call, and asks nothing for an empty history", async () => {
+    it("fills attendanceRate of every enrollment and summary.attendanceRate of the history of a student with one call, and asks nothing for an empty history (summary.attendanceRate null)", async () => {
       state.history = ["e1", "e2"].map((id) => ({
         ...currentClass(ANA, CLASS_ID, "INFO-A"),
         id,
@@ -501,21 +507,29 @@ describe("EnrollmentListingService", () => {
           status: CourseStatus.ACTIVE,
         },
       ];
-      attendance.attendanceRates.mockResolvedValue(new Map([["e2", 0.5]]));
+      // The overall rate comes from the port, summed over the roll calls: not from the items.
+      attendance.historyAttendanceRates.mockResolvedValue({
+        byEnrollment: new Map([["e2", 0.5]]),
+        overall: 0.9,
+      });
 
       const history = await service.listStudentEnrollments(ANA);
 
-      expect(attendance.attendanceRates).toHaveBeenCalledTimes(1);
-      expect(attendance.attendanceRates).toHaveBeenCalledWith(["e1", "e2"]);
+      expect(attendance.historyAttendanceRates).toHaveBeenCalledTimes(1);
+      expect(attendance.historyAttendanceRates).toHaveBeenCalledWith(["e1", "e2"]);
+      expect(attendance.attendanceRates).not.toHaveBeenCalled();
       expect(history.enrollments.map((item) => [item.id, item.attendanceRate])).toEqual([
         ["e1", null],
         ["e2", 0.5],
       ]);
+      expect(history.summary.attendanceRate).toBe(0.9);
 
-      attendance.attendanceRates.mockClear();
+      attendance.historyAttendanceRates.mockClear();
       state.history = [];
-      await service.listStudentEnrollments(ANA);
+      const empty = await service.listStudentEnrollments(ANA);
+      expect(attendance.historyAttendanceRates).not.toHaveBeenCalled();
       expect(attendance.attendanceRates).not.toHaveBeenCalled();
+      expect(empty.summary.attendanceRate).toBeNull();
     });
   });
 

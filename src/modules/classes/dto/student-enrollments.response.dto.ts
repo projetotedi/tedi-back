@@ -39,6 +39,17 @@ export class StudentEnrollmentsSummaryResponseDto {
     description: "The earliest enrolledAt; null without enrollments.",
   })
   firstEnrollmentAt!: Date | null;
+
+  @ApiProperty({
+    type: Number,
+    nullable: true,
+    minimum: 0,
+    maximum: 1,
+    example: 0.92,
+    description:
+      "The overall attendance rate of the student (F6.3): the presences of every enrollment of the history over their roll calls recorded in lessons that were not cancelled, both summed, from 0 to 1 with two decimals; not the mean of the rates of the enrollments. A justified absence counts as an absence. Null while no roll call is recorded, and without the attendance module.",
+  })
+  attendanceRate!: number | null;
 }
 
 /** The enrollment history of a student (GET /students/:id/enrollments). Never the reason. */
