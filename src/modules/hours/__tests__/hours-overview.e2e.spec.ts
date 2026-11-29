@@ -140,6 +140,7 @@ const CSV_HEADER =
 const MEMBER_COLUMN = 0;
 const DEPARTMENT_COLUMN = 1;
 const CATEGORY_COLUMN = 2;
+const DATE_COLUMN = 4;
 const DECLARED_COLUMN = 5;
 const VALIDATED_COLUMN = 6;
 const STATUS_COLUMN = 7;
@@ -782,9 +783,25 @@ describe("hours views (e2e)", () => {
         'attachment; filename="planilha_de_horas_membros_2026-03-01_2026-03-31.csv"',
       );
       expect(res.text.startsWith("\uFEFF" + CSV_HEADER + "\r\n")).toBe(true);
+      // By member (GUS-205): Ana, whose entry is of the 12th, comes before Clara, of the 10th.
       const rows = csvRows(res.text);
       expect(rows).toHaveLength(3);
-      expect(rows[1]).toEqual([
+      expect(rows[1].slice(0, REVIEWED_AT_COLUMN)).toEqual([
+        "Ana Souza",
+        "Tecnologia",
+        "Reunião",
+        "Planejamento da aula de teclado e mouse",
+        "12/03/2026",
+        "04:00",
+        "02:00",
+        "Ajustado",
+        "Lançado pelo membro",
+        JUSTIFICATION,
+      ]);
+      expect(rows[1][REVIEWED_AT_COLUMN]).toMatch(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
+      // The last column is the review: no id of the entry in the file (QA of 28/11).
+      expect(rows[1]).toHaveLength(REVIEWED_AT_COLUMN + 1);
+      expect(rows[2]).toEqual([
         "Clara Nunes",
         "Comunicação",
         "Planejamento",
@@ -797,24 +814,53 @@ describe("hours views (e2e)", () => {
         "",
         "",
       ]);
-      expect(rows[2].slice(0, REVIEWED_AT_COLUMN)).toEqual([
-        "Ana Souza",
-        "Tecnologia",
-        "Reunião",
-        "Planejamento da aula de teclado e mouse",
-        "12/03/2026",
-        "04:00",
-        "02:00",
-        "Ajustado",
-        "Lançado pelo membro",
-        JUSTIFICATION,
-      ]);
-      expect(rows[2][REVIEWED_AT_COLUMN]).toMatch(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
-      // The last column is the review: no id of the entry in the file (QA of 28/11).
-      expect(rows[2]).toHaveLength(REVIEWED_AT_COLUMN + 1);
       expect(res.text).not.toContain(meeting.id);
       expect(res.text).not.toContain(planning.id);
       expect(res.text).not.toContain("Nota pessoal.");
+    });
+
+    it("groups the lines by member in alphabetical order ignoring case and accents, each member by date (GUS-205)", async () => {
+      const fabio = await createActor("Fábio Reis", Role.MEMBER, tech);
+      const erica = await createActor("érica Melo", Role.MEMBER, tech);
+      const angela = await createActor("Ângela Prado", Role.MEMBER, tech);
+      const namesake = await createActor("Ana Souza", Role.MEMBER, comms);
+      // The dates run in the reverse order of the names, and each member logs her latest day first.
+      const logged: Array<[Actor, string[]]> = [
+        [fabio, ["2026-03-03", "2026-03-01"]],
+        [erica, ["2026-03-25", "2026-03-24"]],
+        [angela, ["2026-03-28", "2026-03-27"]],
+        [memberTech2, ["2026-03-26"]],
+        [memberTech, ["2026-03-20", "2026-03-05"]],
+        [namesake, ["2026-03-15", "2026-03-02"]],
+      ];
+      for (const [actor, dates] of logged) {
+        for (const date of dates) await logOwn(actor, { date });
+      }
+
+      const res = await exportOf(coordinator).expect(200);
+
+      // The two Ana Souza are told apart by the id of the person: one block each, and the dates of
+      // the two would interleave if the file were ordered by the name and the date only.
+      const anas = [
+        { id: memberTech.id, department: "Tecnologia", dates: ["05/03/2026", "20/03/2026"] },
+        { id: namesake.id, department: "Comunicação", dates: ["02/03/2026", "15/03/2026"] },
+      ].sort((a, b) => (a.id < b.id ? -1 : 1));
+      const rows = csvRows(res.text).slice(1);
+      expect(
+        rows.map((row) => [row[MEMBER_COLUMN], row[DEPARTMENT_COLUMN], row[DATE_COLUMN]]),
+      ).toEqual([
+        ["Ana Souza", anas[0].department, anas[0].dates[0]],
+        ["Ana Souza", anas[0].department, anas[0].dates[1]],
+        ["Ana Souza", anas[1].department, anas[1].dates[0]],
+        ["Ana Souza", anas[1].department, anas[1].dates[1]],
+        ["Ângela Prado", "Tecnologia", "27/03/2026"],
+        ["Ângela Prado", "Tecnologia", "28/03/2026"],
+        ["Bruno Lima", "Tecnologia", "26/03/2026"],
+        ["érica Melo", "Tecnologia", "24/03/2026"],
+        ["érica Melo", "Tecnologia", "25/03/2026"],
+        ["Fábio Reis", "Tecnologia", "01/03/2026"],
+        ["Fábio Reis", "Tecnologia", "03/03/2026"],
+      ]);
     });
 
     it("writes every status and category in Portuguese with hours as hh:mm, and no code of the API in the file (HOR-10)", async () => {
@@ -855,8 +901,8 @@ describe("hours views (e2e)", () => {
       const res = await exportOf(directorTech).expect(200);
 
       const rows = csvRows(res.text).slice(1);
-      const activities = rows.map((row) => row[ACTIVITY_COLUMN]);
-      expect(activities.sort()).toEqual(["Da Ana", "Do Diego"]);
+      // Clara and Carla stay out (GUS-205 CA5); Ana Souza comes before Diego Diretor, by member.
+      expect(rows.map((row) => row[ACTIVITY_COLUMN])).toEqual(["Da Ana", "Do Diego"]);
       expect(rows.every((row) => row[DEPARTMENT_COLUMN] === "Tecnologia")).toBe(true);
       expect(res.headers["content-disposition"]).toBe(
         'attachment; filename="planilha_de_horas_membros_start_end.csv"',
@@ -877,32 +923,65 @@ describe("hours views (e2e)", () => {
       expect(res.text.split("\r\n")).toHaveLength(4);
     });
 
-    it("exports more entries than one batch, each once, in order of date and id", async () => {
+    it("exports more entries than one batch, each once, grouped by member in name order and by date and id within each (GUS-205)", async () => {
+      const erica = await createActor("érica Melo", Role.MEMBER, tech);
+      const angela = await createActor("Ângela Prado", Role.MEMBER, tech);
+      const fabio = await createActor("Fábio Reis", Role.MEMBER, tech);
       await insertPendingEntries(dataSource, {
-        personId: memberTech.id,
+        personId: erica.id,
         date: "2026-03-10",
         declaredMinutes: 30,
         count: 501,
       });
-      await logOwn(memberTech2, { date: "2026-03-11", activity: "A mais tarde" });
-      await logOwn(memberComms, { date: "2026-03-09", activity: "A mais cedo" });
+      await logOwn(angela, { date: "2026-03-12", activity: "Da Ângela, dia 12" });
+      await logOwn(angela, { date: "2026-03-11", activity: "Da Ângela, dia 11" });
+      await logOwn(memberTech2, { date: "2026-03-13", activity: "Do Bruno" });
+      // The day of Fábio is BEFORE the one Érica ends on: the cursor starts over for each member.
+      await logOwn(fabio, { date: "2026-03-09", activity: "Do Fábio" });
 
       const res = await exportOf(coordinator).expect(200);
 
-      // The file has no id: each entry is told apart by its activity ("Planejamento <n>" for the
-      // 501 of the same day), and the order of the same day is the one of the ids in the table.
+      // The file has no id: each entry is told apart by member and activity ("Planejamento <n>"
+      // for the 501 of the same day), and the order of the same day is the one of the ids in the
+      // table. Érica is the third member: her 501 lines come after the 3 of Ângela and Bruno.
       const rows = csvRows(res.text).slice(1);
-      expect(rows).toHaveLength(503);
-      const activities = rows.map((row) => row[ACTIVITY_COLUMN]);
-      expect(new Set(activities).size).toBe(503);
-      expect(activities[0]).toBe("A mais cedo");
-      expect(activities[502]).toBe("A mais tarde");
+      expect(rows).toHaveLength(505);
+      const cellsOf = (row: string[]) => [row[MEMBER_COLUMN], row[ACTIVITY_COLUMN]];
+      expect(new Set(rows.map((row) => cellsOf(row).join("|"))).size).toBe(505);
+      expect(rows.slice(0, 3).map(cellsOf)).toEqual([
+        ["Ângela Prado", "Da Ângela, dia 11"],
+        ["Ângela Prado", "Da Ângela, dia 12"],
+        ["Bruno Lima", "Do Bruno"],
+      ]);
       const byId: Array<{ activity: string }> = await dataSource.query(
         `SELECT activity FROM hour_entries WHERE person_id = $1 AND date = '2026-03-10' ORDER BY id`,
-        [memberTech.id],
+        [erica.id],
       );
-      expect(activities.slice(1, 502)).toEqual(byId.map((row) => row.activity));
-      expect(rows.slice(1, 502).every((row) => row[MEMBER_COLUMN] === "Ana Souza")).toBe(true);
+      expect(rows.slice(3, 504).map((row) => row[ACTIVITY_COLUMN])).toEqual(
+        byId.map((row) => row.activity),
+      );
+      expect(rows.slice(3, 504).every((row) => row[MEMBER_COLUMN] === "érica Melo")).toBe(true);
+      expect(cellsOf(rows[504])).toEqual(["Fábio Reis", "Do Fábio"]);
+    });
+
+    it("puts the lines of a person the people module no longer finds at the end, with name and department empty", async () => {
+      // Aaron would come first by the name, but he is removed from the people after logging.
+      const aaron = await createActor("Aaron Alves", Role.MEMBER, tech);
+      await logOwn(aaron, { activity: "Do Aaron" });
+      await logOwn(memberTech, { activity: "Da Ana" });
+      await logOwn(memberTech2, { activity: "Do Bruno" });
+      await dataSource.query(`UPDATE people SET deleted_at = now() WHERE id = $1`, [aaron.id]);
+
+      const res = await exportOf(coordinator).expect(200);
+
+      const rows = csvRows(res.text).slice(1);
+      expect(
+        rows.map((row) => [row[MEMBER_COLUMN], row[DEPARTMENT_COLUMN], row[ACTIVITY_COLUMN]]),
+      ).toEqual([
+        ["Ana Souza", "Tecnologia", "Da Ana"],
+        ["Bruno Lima", "Tecnologia", "Do Bruno"],
+        ["", "", "Do Aaron"],
+      ]);
     });
 
     it("answers 400 VALIDATION_FAILED for format=xlsx and 400 INVALID_PERIOD as JSON, before any byte of CSV", async () => {
