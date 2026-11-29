@@ -20,9 +20,10 @@ import {
   selfAbsenceJustificationNotAllowed,
 } from "./attendance-errors";
 import { memberAttendanceLockKey } from "./member-attendance-lock";
-import { MemberAttendanceService } from "./member-attendance.service";
-
-const ATTENDANCE_TARGET_TYPE = "member_attendance";
+import {
+  MEMBER_ATTENDANCE_TARGET_TYPE,
+  MemberAttendanceService,
+} from "./member-attendance.service";
 
 /** What the transaction did: the lesson to read back, and the audit event when something changed. */
 interface JustifyOutcome {
@@ -44,7 +45,7 @@ function justifiedAuditOf(
   const event = new AuditableActionEvent();
   event.actorId = actorId;
   event.action = AuditableAction.MEMBER_ABSENCE_JUSTIFIED;
-  event.targetType = ATTENDANCE_TARGET_TYPE;
+  event.targetType = MEMBER_ATTENDANCE_TARGET_TYPE;
   event.targetId = before.id;
   event.before = { justified: before.justificationReason !== null };
   event.after = { justified: true, justifiedAt: now, changedFields: [...changedFields] };

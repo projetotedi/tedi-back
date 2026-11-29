@@ -44,7 +44,8 @@ import {
   toMemberAttendanceResponse,
 } from "./member-attendance-response.mapper";
 
-const ATTENDANCE_TARGET_TYPE = "member_attendance";
+/** The `targetType` of every audit event of the attendance of a member: the PUT and the justification. */
+export const MEMBER_ATTENDANCE_TARGET_TYPE = "member_attendance";
 
 /**
  * An entry of the body, with the id in lower case: the pipe of the DTO accepts upper case. `reason`
@@ -172,7 +173,7 @@ function auditEventOf(
   const event = new AuditableActionEvent();
   event.actorId = actorId;
   event.action = action;
-  event.targetType = ATTENDANCE_TARGET_TYPE;
+  event.targetType = MEMBER_ATTENDANCE_TARGET_TYPE;
   event.targetId = targetId;
   event.before = before;
   event.after = after;
