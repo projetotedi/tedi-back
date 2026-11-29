@@ -1001,6 +1001,41 @@ describe("LessonListingService", () => {
       expect(coverage.findConfirmedStaff).not.toHaveBeenCalled();
     });
 
+    it("with includeCancelled, does not filter the status: the same classes, period and order (GUS-201)", async () => {
+      classes.listClassRefs.mockResolvedValue([
+        buildClassRef(),
+        buildClassRef({ id: CLASS_B_ID, code: "INFO-B", creationRank: 2 }),
+      ]);
+      state.lessons = [
+        buildLesson({ id: lessonId(1), date: "2026-03-10" }),
+        buildLesson({ id: lessonId(2), date: "2026-03-11", status: LessonStatus.CANCELLED }),
+      ];
+
+      const agenda = await service.findAgendaBetween("2026-03-09", "2026-04-05", {
+        includeCancelled: true,
+      });
+
+      // Only the three conditions left: the classes (the archived ones are still not among them),
+      // and both ends of the period.
+      expect(classes.listClassRefs).toHaveBeenCalledWith({ includeArchived: false });
+      expect(conditionsOf(base)).toEqual([
+        ["lesson.classId IN (:...classIds)", { classIds: [CLASS_A_ID, CLASS_B_ID] }],
+        ["lesson.date >= :from", { from: "2026-03-09" }],
+        ["lesson.date <= :to", { to: "2026-04-05" }],
+      ]);
+      expect(base.orderBy).toHaveBeenCalledWith("lesson.date", "ASC");
+      expect(base.addOrderBy.mock.calls).toEqual([
+        ["lesson.startTime", "ASC"],
+        ["lesson.id", "ASC"],
+      ]);
+      expect(base.getMany).toHaveBeenCalledTimes(1);
+      expect(agenda.map((ref) => [ref.id, ref.status])).toEqual([
+        [lessonId(1), LessonStatus.PLANNED],
+        [lessonId(2), LessonStatus.CANCELLED],
+      ]);
+      expect(coverage.findConfirmedStaff).not.toHaveBeenCalled();
+    });
+
     it("maps each lesson with its class, the name or the code as the label, the position, the place and classActive", async () => {
       classes.listClassRefs.mockResolvedValue([
         buildClassRef({ status: ClassStatus.PLANNED }),

@@ -6232,7 +6232,7 @@
                 "$ref": "#/components/schemas/AssignmentStatus"
               }
             ],
-            "description": "The latest status of the member in the lesson: the active one (pending or confirmed) when there is one, else the latest declined, cancelled or expired. A pending application of a lesson before today is answered as expired (GUS-179).",
+            "description": "The latest status of the member in the lesson: the active one (pending or confirmed) when there is one, else the latest declined, cancelled or expired. A pending application of a lesson before today is answered as expired (GUS-179). In a cancelled lesson: cancelled for an assignment and expired for an application that the cancellation ended (GUS-179, GUS-201).",
             "example": "pending"
           },
           "statusReason": {
@@ -6265,7 +6265,7 @@
             "type": "string"
           },
           "items": {
-            "description": "One item per lesson of the period where the member has an assignment, soonest first (by date, start time and id). Not paginated: the period holds at most 42 days.",
+            "description": "One item per lesson of the period where the member has an assignment, cancelled lessons included (the assignment the cancellation ended shows as cancelled, the application as expired, both with statusReason lesson_cancelled, GUS-201), soonest first (by date, start time and id, the cancelled ones among the others). Not paginated: the period holds at most 42 days.",
             "items": {
               "$ref": "#/components/schemas/MyAssignmentResponseDto"
             },
@@ -6292,7 +6292,7 @@
       "MyAssignmentsTotalsDto": {
         "properties": {
           "confirmed": {
-            "description": "Items with status confirmed.",
+            "description": "Items with status confirmed. A cancelled lesson counts in no total, whatever the status of its item (GUS-201).",
             "example": 2,
             "type": "integer"
           },
@@ -6302,12 +6302,12 @@
             "type": "integer"
           },
           "pending": {
-            "description": "Items with status pending (Aguardando confirmação): an application or a direct assignment still waiting. An expired application is not one (GUS-179).",
+            "description": "Items with status pending (Aguardando confirmação): an application or a direct assignment still waiting. An expired application is not one (GUS-179). A cancelled lesson counts in no total, whatever the status of its item (GUS-201).",
             "example": 1,
             "type": "integer"
           },
           "upcoming": {
-            "description": "Lessons of the period where the member is pending or confirmed (Próximas aulas): always confirmed plus pending. It counts the whole period, including days before today when `from` is in the past; without `from` the period starts today.",
+            "description": "Lessons of the period where the member is pending or confirmed (Próximas aulas): always confirmed plus pending. It counts the whole period, including days before today when `from` is in the past; without `from` the period starts today. A cancelled lesson counts in no total, whatever the status of its item (GUS-201).",
             "example": 3,
             "type": "integer"
           }
@@ -16112,7 +16112,7 @@
                 }
               }
             },
-            "description": "The lessons of the period (four weeks from today by default) where the member is assigned or applied, with the role and the latest status of each, and the totals of the top of the screen. No note."
+            "description": "The lessons of the period (four weeks from today by default), cancelled ones included, where the member is assigned or applied, with the role and the latest status of each, and the totals of the top of the screen. The totals leave the cancelled lessons out. No note."
           },
           "400": {
             "content": {
@@ -16626,7 +16626,7 @@
                 }
               }
             },
-            "description": "The lessons of the period, from today on and not done, of active classes, that have an open place for some role and where the member holds no place, with the coverage and the open roles of each, soonest first. Not paginated."
+            "description": "The lessons of the period, from today on, not done and not cancelled, of active classes, that have an open place for some role and where the member holds no place, with the coverage and the open roles of each, soonest first. Not paginated."
           },
           "400": {
             "content": {

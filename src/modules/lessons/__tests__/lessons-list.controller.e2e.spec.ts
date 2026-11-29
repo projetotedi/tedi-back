@@ -1370,6 +1370,32 @@ describe("Lessons list and calendar (e2e)", () => {
       ]);
     });
 
+    it("with includeCancelled, also answers the cancelled lessons of the period, in the same order, and still leaves out the archived class (GUS-201)", async () => {
+      await seedFilterScenario();
+      await lesson({ title: "Antes do período", date: "2026-03-09" });
+      await lesson({
+        title: "Depois do período",
+        date: "2026-03-13",
+        startTime: "16:00",
+        endTime: "17:00",
+      });
+
+      const agenda = await listing.findAgendaBetween("2026-03-10", "2026-03-12", {
+        includeCancelled: true,
+      });
+
+      // The cancelled lesson of the 11th (B, 09:00) comes among the others, in the order of the
+      // agenda; the archived INFO-C, the cancelled lesson of the 13th and the two days outside the
+      // period are still left out.
+      expect(agenda.map((ref) => [ref.title, ref.status])).toEqual([
+        ["Golpes na internet", LessonStatus.PLANNED],
+        ["Senhas e privacidade", LessonStatus.PLANNED],
+        ["Privacidade nas redes", LessonStatus.CANCELLED],
+        ["Redes sociais", LessonStatus.CONFIRMED],
+        ["Navegação segura", LessonStatus.DONE],
+      ]);
+    });
+
     it("answers the class label (name or code), the position and the place of each lesson, and HH:mm times", async () => {
       const arquivos = await lesson({
         title: "Arquivos e pastas",

@@ -59,6 +59,15 @@ export interface LessonAgendaRef {
   class: { id: string; code: string; name: string };
 }
 
+/** How `findAgendaBetween` reads the period. */
+export interface LessonAgendaOptions {
+  /**
+   * Whether the cancelled lessons of the period come too (GUS-201, "Minhas aulas"). Default false:
+   * the agenda is what will happen.
+   */
+  includeCancelled?: boolean;
+}
+
 /** The lesson with its class, as `LessonAgendaRef`. Missing optional columns are read as null. */
 function toLessonAgendaRef(lesson: Lesson, schoolClass: ClassRef): LessonAgendaRef {
   return {
@@ -118,10 +127,10 @@ function toLessonAgendaRef(lesson: Lesson, schoolClass: ClassRef): LessonAgendaR
  *
  * Two more reads are the contract of the agenda for another module (the assignments, GUS-160:
  * "Minhas aulas", the lessons with an open place and the pending applications), which needs the
- * class of each lesson and cannot import `classes`: `findAgendaBetween` (the lessons that will
- * happen in a period) and `findAgendaByIds` (some lessons by id, whatever their status). Both answer
- * `LessonAgendaRef` and count no staff: the caller counts it through its own counter. No lock, no
- * transaction, no event.
+ * class of each lesson and cannot import `classes`: `findAgendaBetween` (the lessons of a period:
+ * the ones that will happen, and the cancelled ones only when asked, GUS-201) and `findAgendaByIds`
+ * (some lessons by id, whatever their status). Both answer `LessonAgendaRef` and count no staff: the
+ * caller counts it through its own counter. No lock, no transaction, no event.
  */
 @Injectable()
 export class LessonListingService {
@@ -184,22 +193,33 @@ export class LessonListingService {
 
   /**
    * The agenda of a period: the lessons from `from` to `to`, both "YYYY-MM-DD" and both included,
-   * that are not cancelled, of the classes that are not archived (the default of the list, L19), in
-   * the order of the list (`date`, `startTime`, `id`). It is what will happen, so a cancelled lesson
-   * is out. The caller validates the period; nothing is limited here. Two queries: the classes, and
-   * the lessons of those classes; with no class, the lessons are not queried.
+   * that are not cancelled, unless `includeCancelled`, of the classes that are not archived (the
+   * default of the list, L19), in the order of the list (`date`, `startTime`, `id`). By default it is
+   * what will happen, so a cancelled lesson is out. With `includeCancelled` the cancelled lessons of
+   * the period come too, among the others and in that same order (GUS-201: "Minhas aulas" tells the
+   * member that her lesson was cancelled); nothing else changes, the archived classes stay out and
+   * the period and the two queries are the same. The caller validates the period; nothing is limited
+   * here. Two queries: the classes, and the lessons of those classes; with no class, the lessons are
+   * not queried.
    */
-  async findAgendaBetween(from: string, to: string): Promise<LessonAgendaRef[]> {
+  async findAgendaBetween(
+    from: string,
+    to: string,
+    options: LessonAgendaOptions = {},
+  ): Promise<LessonAgendaRef[]> {
     const classes = await this.resolveClasses({});
     if (classes.size === 0) return [];
 
-    const lessons = await this.dataSource
+    const builder = this.dataSource
       .getRepository(Lesson)
       .createQueryBuilder("lesson")
       .where("lesson.classId IN (:...classIds)", { classIds: [...classes.keys()] })
       .andWhere("lesson.date >= :from", { from })
-      .andWhere("lesson.date <= :to", { to })
-      .andWhere("lesson.status <> :cancelled", { cancelled: LessonStatus.CANCELLED })
+      .andWhere("lesson.date <= :to", { to });
+    if (!options.includeCancelled) {
+      builder.andWhere("lesson.status <> :cancelled", { cancelled: LessonStatus.CANCELLED });
+    }
+    const lessons = await builder
       .orderBy("lesson.date", "ASC")
       .addOrderBy("lesson.startTime", "ASC")
       .addOrderBy("lesson.id", "ASC")
