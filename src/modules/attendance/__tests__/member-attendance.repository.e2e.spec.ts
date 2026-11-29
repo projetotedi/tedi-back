@@ -16,6 +16,7 @@ import { PeopleService } from "@modules/people/services/people.service";
 import { MEMBER_ATTENDANCE_CORRECTION_REASON_MAX_LENGTH } from "../dto/attendance-limits";
 import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
+import { AbsenceJustificationReason } from "../enums/absence-justification-reason.enum";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import {
   CLASS_PERIOD,
@@ -362,6 +363,16 @@ describe("member attendance repository (e2e)", () => {
     );
   }
 
+  /** A justification of an absence by the coordinator: the reason, a note, who and when. */
+  function justification(scenery: Scenery): Partial<MemberAttendance> {
+    return {
+      justificationReason: AbsenceJustificationReason.HEALTH,
+      justificationNote: "Consulta médica marcada.",
+      justifiedById: scenery.coordinatorId,
+      justifiedAt: new Date("2026-03-11T12:00:00.000Z"),
+    };
+  }
+
   describe("schema vs entity", () => {
     it("matches the entity metadata column by column (name, type, length, nullability)", async () => {
       expect(await actualColumns("member_attendance")).toEqual(declaredColumns(MemberAttendance));
@@ -383,13 +394,14 @@ describe("member attendance repository (e2e)", () => {
       expect(rows.map((row) => row.enumlabel)).toEqual(Object.values(MemberAttendanceStatus));
     });
 
-    it("has the five named foreign keys of member_attendance to lesson_assignments, lessons, people and hour_entries", async () => {
+    it("has the six named foreign keys of member_attendance to lesson_assignments, lessons, people and hour_entries", async () => {
       const declared = declaredForeignKeys(MemberAttendance);
 
       expect(declared.map((foreignKey) => foreignKey.constraint_name)).toEqual([
         "fk_member_attendance_assignment_id",
         "fk_member_attendance_confirmed_by_id",
         "fk_member_attendance_hour_entry_id",
+        "fk_member_attendance_justified_by_id",
         "fk_member_attendance_lesson_id",
         "fk_member_attendance_person_id",
       ]);
@@ -397,6 +409,7 @@ describe("member attendance repository (e2e)", () => {
         "lesson_assignments",
         "people",
         "hour_entries",
+        "people",
         "lessons",
         "people",
       ]);
@@ -478,26 +491,60 @@ describe("member attendance repository (e2e)", () => {
       expect(byAttendance[0]).toMatch(/\(member_attendance_id\)/);
     });
 
-    it("has ck_member_attendance_hour_entry declared by the entity and created by the migration", async () => {
-      expect(
-        dataSource
-          .getMetadata(MemberAttendance)
-          .checks.map((check) => ({ name: check.name, expression: check.expression })),
-      ).toEqual([
+    it("has the three CHECKs of member_attendance declared by the entity and created by the migration (GUS-200: the two of the justification)", async () => {
+      expect(declaredChecks(MemberAttendance)).toEqual([
         {
           name: "ck_member_attendance_hour_entry",
           expression: `("status" = 'present') = ("hour_entry_id" IS NOT NULL)`,
         },
+        {
+          name: "ck_member_attendance_justification_absent",
+          expression: `"justification_reason" IS NULL OR "status" = 'absent'`,
+        },
+        {
+          name: "ck_member_attendance_justification_columns",
+          expression: `("justification_reason" IS NULL) = ("justified_by_id" IS NULL) AND ("justification_reason" IS NULL) = ("justified_at" IS NULL) AND ("justification_note" IS NULL OR "justification_reason" IS NOT NULL)`,
+        },
       ]);
 
-      const rows: Array<{ conname: string; definition: string }> = await dataSource.query(
-        `SELECT conname, pg_get_constraintdef(oid) AS definition
-           FROM pg_constraint
-          WHERE conrelid = 'member_attendance'::regclass AND contype = 'c'`,
+      const checks = await actualChecks("member_attendance");
+      expect(Object.keys(checks)).toEqual([
+        "ck_member_attendance_hour_entry",
+        "ck_member_attendance_justification_absent",
+        "ck_member_attendance_justification_columns",
+      ]);
+      expect(checks.ck_member_attendance_hour_entry).toMatch(/'present'/);
+      expect(checks.ck_member_attendance_hour_entry).toMatch(/hour_entry_id IS NOT NULL/);
+      expect(checks.ck_member_attendance_justification_absent).toMatch(
+        /justification_reason IS NULL/,
       );
-      expect(rows.map((row) => row.conname)).toEqual(["ck_member_attendance_hour_entry"]);
-      expect(rows[0].definition).toMatch(/'present'/);
-      expect(rows[0].definition).toMatch(/hour_entry_id IS NOT NULL/);
+      expect(checks.ck_member_attendance_justification_absent).toMatch(/'absent'/);
+      expect(checks.ck_member_attendance_justification_columns).toMatch(
+        /\(justification_reason IS NULL\) = \(justified_by_id IS NULL\)/,
+      );
+      expect(checks.ck_member_attendance_justification_columns).toMatch(
+        /\(justification_reason IS NULL\) = \(justified_at IS NULL\)/,
+      );
+      expect(checks.ck_member_attendance_justification_columns).toMatch(
+        /\(justification_note IS NULL\) OR \(justification_reason IS NOT NULL\)/,
+      );
+    });
+
+    it("reuses the enum type student_attendance_justification_reason_enum for justification_reason, with the values of AbsenceJustificationReason (GUS-200)", async () => {
+      const rows: Array<{ udt_name: string }> = await dataSource.query(
+        `SELECT udt_name FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'member_attendance'
+            AND column_name = 'justification_reason'`,
+      );
+      expect(rows).toEqual([{ udt_name: "student_attendance_justification_reason_enum" }]);
+
+      const labels: Array<{ enumlabel: string }> = await dataSource.query(
+        `SELECT e.enumlabel
+           FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'student_attendance_justification_reason_enum'
+          ORDER BY e.enumsortorder`,
+      );
+      expect(labels.map((row) => row.enumlabel)).toEqual(Object.values(AbsenceJustificationReason));
     });
 
     it("has the two CHECKs of member_attendance_corrections declared by the entity and created by the migration", async () => {
@@ -556,6 +603,60 @@ describe("member attendance repository (e2e)", () => {
       ).rejects.toMatchObject({ code: "23514", constraint: "ck_member_attendance_hour_entry" });
 
       await createAttendance(scenery, { status: MemberAttendanceStatus.ABSENT, hourEntryId: null });
+    });
+
+    it("rejects a justification of a presence with 23514 on ck_member_attendance_justification_absent (GUS-200)", async () => {
+      const scenery = await setUp();
+
+      await expect(createAttendance(scenery, justification(scenery))).rejects.toMatchObject({
+        code: "23514",
+        constraint: "ck_member_attendance_justification_absent",
+      });
+
+      await createAttendance(scenery, {
+        status: MemberAttendanceStatus.ABSENT,
+        hourEntryId: null,
+        ...justification(scenery),
+      });
+    });
+
+    it("rejects a reason without who or when, and a note without a reason, with 23514 on ck_member_attendance_justification_columns (GUS-200)", async () => {
+      const scenery = await setUp();
+      const absence = { status: MemberAttendanceStatus.ABSENT, hourEntryId: null };
+
+      const broken: Array<Partial<MemberAttendance>> = [
+        { ...justification(scenery), justifiedById: null },
+        { ...justification(scenery), justifiedAt: null },
+        { justificationNote: "Consulta médica marcada." },
+        { justifiedById: scenery.coordinatorId, justifiedAt: new Date("2026-03-11T12:00:00.000Z") },
+      ];
+      for (const overrides of broken) {
+        await expect(createAttendance(scenery, { ...absence, ...overrides })).rejects.toMatchObject(
+          { code: "23514", constraint: "ck_member_attendance_justification_columns" },
+        );
+      }
+
+      await createAttendance(scenery, {
+        ...absence,
+        ...justification(scenery),
+        justificationNote: null,
+      });
+    });
+
+    it("rejects an unknown justifier with 23503 on fk_member_attendance_justified_by_id (GUS-200)", async () => {
+      const scenery = await setUp();
+
+      await expect(
+        createAttendance(scenery, {
+          status: MemberAttendanceStatus.ABSENT,
+          hourEntryId: null,
+          ...justification(scenery),
+          justifiedById: UNKNOWN_ID,
+        }),
+      ).rejects.toMatchObject({
+        code: "23503",
+        constraint: "fk_member_attendance_justified_by_id",
+      });
     });
 
     it("rejects a second row of the same person in the same lesson with 23505, and accepts it once the first is soft-deleted", async () => {
@@ -690,6 +791,36 @@ describe("member attendance repository (e2e)", () => {
       expect(loaded.id).toMatch(
         /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
       );
+    });
+
+    it("round-trips an absence with its justification, and a presence without one (GUS-200)", async () => {
+      const scenery = await setUp();
+      const repository = dataSource.getRepository(MemberAttendance);
+
+      const justified = await createAttendance(scenery, {
+        status: MemberAttendanceStatus.ABSENT,
+        hourEntryId: null,
+        ...justification(scenery),
+      });
+      const loaded = await repository.findOneByOrFail({ id: justified.id });
+      expect(loaded).toMatchObject({
+        status: MemberAttendanceStatus.ABSENT,
+        hourEntryId: null,
+        justificationReason: AbsenceJustificationReason.HEALTH,
+        justificationNote: "Consulta médica marcada.",
+        justifiedById: scenery.coordinatorId,
+      });
+      expect(loaded.justifiedAt).toEqual(new Date("2026-03-11T12:00:00.000Z"));
+
+      await repository.update({ id: justified.id }, { deletedAt: new Date() });
+      const presence = await createAttendance(scenery);
+      expect(await repository.findOneByOrFail({ id: presence.id })).toMatchObject({
+        status: MemberAttendanceStatus.PRESENT,
+        justificationReason: null,
+        justificationNote: null,
+        justifiedById: null,
+        justifiedAt: null,
+      });
     });
 
     it("round-trips a correction with a reason and one without, with the instant given by the caller", async () => {

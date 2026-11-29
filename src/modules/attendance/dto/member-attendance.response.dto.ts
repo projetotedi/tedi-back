@@ -5,6 +5,7 @@ import {
   MEMBER_ATTENDANCE_STATUS_DESCRIPTION,
   MemberAttendanceStatus,
 } from "../enums/member-attendance-status.enum";
+import { AbsenceJustificationResponseDto } from "./absence-justification.response.dto";
 import { MemberAttendanceCorrectionResponseDto } from "./member-attendance-correction.response.dto";
 
 /**
@@ -13,7 +14,7 @@ import { MemberAttendanceCorrectionResponseDto } from "./member-attendance-corre
  */
 @ApiSchema({
   description:
-    "A confirmed assignment of the lesson, the teacher first, with the attendance of its member and the corrections of it. status, confirmedBy, confirmedAt and hourEntryId are null while the attendance is not signed.",
+    "A confirmed assignment of the lesson, the teacher first, with the attendance of its member, whether its absence is justified and the corrections of it. attendanceId, status, confirmedBy, confirmedAt and hourEntryId are null while the attendance is not signed.",
 })
 export class MemberAttendanceResponseDto {
   @ApiProperty({
@@ -23,6 +24,16 @@ export class MemberAttendanceResponseDto {
     description: "The confirmed assignment of the line: the id the PUT takes in assignmentId.",
   })
   assignmentId!: string;
+
+  @ApiProperty({
+    type: String,
+    format: "uuid",
+    nullable: true,
+    example: "01952ef7-0000-7000-8000-000000000016",
+    description:
+      "The id of the attendance, the one PATCH /member-attendance/:id/justify takes (GUS-200). Null while it is not signed.",
+  })
+  attendanceId!: string | null;
 
   @ApiProperty({
     type: () => PersonRefDto,
@@ -74,6 +85,22 @@ export class MemberAttendanceResponseDto {
       "The hour entry the presence generated; its history is GET /hour-entries/:id/history (a reversed one stays there). Null for an absence and while it is not signed.",
   })
   hourEntryId!: string | null;
+
+  @ApiProperty({
+    type: Boolean,
+    example: false,
+    description:
+      "Whether the absence is justified (GUS-200). False while it is not signed or for a presence. Always told, also to whoever does not see the justification itself.",
+  })
+  justified!: boolean;
+
+  @ApiProperty({
+    type: () => AbsenceJustificationResponseDto,
+    nullable: true,
+    description:
+      "Null when not justified, or when the caller cannot correct attendance (it may carry health data): read justified.",
+  })
+  justification!: AbsenceJustificationResponseDto | null;
 
   @ApiProperty({
     type: () => MemberAttendanceCorrectionResponseDto,

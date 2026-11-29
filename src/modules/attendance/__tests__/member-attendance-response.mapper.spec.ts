@@ -1,13 +1,16 @@
 import { AssignmentRole } from "@modules/assignments/services/confirmed-staff.service";
+import { LessonStatus, LessonSummary } from "@modules/lessons/services/lessons.service";
 import { AuthUser } from "@shared/decorators/auth-user.type";
 import { Role } from "@shared/enums/role.enum";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
+import { AbsenceJustificationReason } from "../enums/absence-justification-reason.enum";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import {
   correctionsByAttendanceOf,
   reasonVisibilityOf,
+  toMemberAttendanceHistoryItem,
   toMemberAttendanceResponse,
 } from "../services/member-attendance-response.mapper";
 
@@ -24,6 +27,8 @@ const CONFIRMED_AT = new Date("2026-03-10T18:30:00.000Z");
 const FIRST_CORRECTED_AT = new Date("2026-03-10T19:05:00.000Z");
 const SECOND_CORRECTED_AT = new Date("2026-03-11T13:00:00.000Z");
 const HOUR_ENTRY_ID = "01999a3e-7c1b-7000-8000-000000000a01";
+const JUSTIFIED_AT = new Date("2026-03-11T14:20:00.000Z");
+const NOTE = "Consulta médica marcada.";
 
 const SEES_REASONS = { canSeeReasons: true };
 const HIDES_REASONS = { canSeeReasons: false };
@@ -47,8 +52,36 @@ function signedRow(): MemberAttendance {
     confirmedById: TEACHER.id,
     confirmedAt: CONFIRMED_AT,
     hourEntryId: HOUR_ENTRY_ID,
+    justificationReason: null,
+    justificationNote: null,
+    justifiedById: null,
+    justifiedAt: null,
   });
 }
+
+/** An absence of the monitor, justified by the coordinator with a note, unless `values` says otherwise. */
+function justifiedRow(values: Partial<MemberAttendance> = {}): MemberAttendance {
+  return Object.assign(signedRow(), {
+    status: MemberAttendanceStatus.ABSENT,
+    hourEntryId: null,
+    justificationReason: AbsenceJustificationReason.HEALTH,
+    justificationNote: NOTE,
+    justifiedById: COORDINATOR.id,
+    justifiedAt: JUSTIFIED_AT,
+    ...values,
+  });
+}
+
+const LESSON: LessonSummary = {
+  id: "01999a3e-7c1b-7000-8000-0000000000f1",
+  classId: "01999a3e-7c1b-7000-8000-0000000000c1",
+  title: "Teclado, mouse e janelas",
+  date: "2026-03-10",
+  startTime: "14:00",
+  endTime: "15:30",
+  status: LessonStatus.DONE,
+  expectedMonitors: 2,
+};
 
 function correctionOf(values: Partial<MemberAttendanceCorrection>): MemberAttendanceCorrection {
   return Object.assign(new MemberAttendanceCorrection(), {
@@ -67,35 +100,43 @@ describe("toMemberAttendanceResponse", () => {
   it("maps a signed row field by field, with the names of the member and of who signed", () => {
     expect(toMemberAttendanceResponse(ASSIGNMENT, signedRow(), [], PEOPLE, SEES_REASONS)).toEqual({
       assignmentId: ASSIGNMENT.id,
+      attendanceId: signedRow().id,
       person: MONITOR,
       role: AssignmentRole.MONITOR,
       status: MemberAttendanceStatus.PRESENT,
       confirmedBy: TEACHER,
       confirmedAt: CONFIRMED_AT,
       hourEntryId: HOUR_ENTRY_ID,
+      justified: false,
+      justification: null,
       corrections: [],
     });
   });
 
-  it("answers status, confirmedBy, confirmedAt and hourEntryId null and no corrections for an unsigned assignment, and person null for a removed person", () => {
-    expect(
-      toMemberAttendanceResponse(
-        ASSIGNMENT,
-        null,
-        [],
-        new Map([[MONITOR.id, MONITOR]]),
-        HIDES_REASONS,
-      ),
-    ).toEqual({
-      assignmentId: ASSIGNMENT.id,
-      person: MONITOR,
-      role: AssignmentRole.MONITOR,
-      status: null,
-      confirmedBy: null,
-      confirmedAt: null,
-      hourEntryId: null,
-      corrections: [],
-    });
+  it("answers attendanceId, status, confirmedBy, confirmedAt and hourEntryId null, justified false, justification null and no corrections for an unsigned assignment, and person null for a removed person", () => {
+    for (const visibility of [HIDES_REASONS, SEES_REASONS]) {
+      expect(
+        toMemberAttendanceResponse(
+          ASSIGNMENT,
+          null,
+          [],
+          new Map([[MONITOR.id, MONITOR]]),
+          visibility,
+        ),
+      ).toEqual({
+        assignmentId: ASSIGNMENT.id,
+        attendanceId: null,
+        person: MONITOR,
+        role: AssignmentRole.MONITOR,
+        status: null,
+        confirmedBy: null,
+        confirmedAt: null,
+        hourEntryId: null,
+        justified: false,
+        justification: null,
+        corrections: [],
+      });
+    }
     expect(
       toMemberAttendanceResponse(ASSIGNMENT, null, [], new Map(), HIDES_REASONS).person,
     ).toBeNull();
@@ -175,6 +216,136 @@ describe("toMemberAttendanceResponse", () => {
     expect(hidden.map((correction) => ({ ...correction, reason: null }))).toEqual(
       shown.map((correction) => ({ ...correction, reason: null })),
     );
+  });
+});
+
+describe("the justification of an absence (GUS-200)", () => {
+  it("maps a justified absence with the whole justification for whoever can see the reasons", () => {
+    const response = toMemberAttendanceResponse(
+      ASSIGNMENT,
+      justifiedRow(),
+      [],
+      PEOPLE,
+      SEES_REASONS,
+    );
+
+    expect(response).toMatchObject({
+      attendanceId: signedRow().id,
+      status: ABSENT,
+      hourEntryId: null,
+      justified: true,
+      justification: {
+        reason: AbsenceJustificationReason.HEALTH,
+        note: NOTE,
+        justifiedBy: COORDINATOR,
+        justifiedAt: JUSTIFIED_AT,
+      },
+    });
+  });
+
+  it("answers justified true and justification null to whoever cannot see the reasons", () => {
+    const response = toMemberAttendanceResponse(
+      ASSIGNMENT,
+      justifiedRow(),
+      [],
+      PEOPLE,
+      HIDES_REASONS,
+    );
+
+    expect(response.justified).toBe(true);
+    expect(response.justification).toBeNull();
+    expect(JSON.stringify(response)).not.toContain(NOTE);
+    expect(JSON.stringify(response)).not.toContain(AbsenceJustificationReason.HEALTH);
+  });
+
+  it("answers justified false and justification null for an absence that is not justified, whoever asks", () => {
+    const absence = justifiedRow({
+      justificationReason: null,
+      justificationNote: null,
+      justifiedById: null,
+      justifiedAt: null,
+    });
+
+    for (const visibility of [SEES_REASONS, HIDES_REASONS]) {
+      expect(toMemberAttendanceResponse(ASSIGNMENT, absence, [], PEOPLE, visibility)).toMatchObject(
+        { justified: false, justification: null },
+      );
+    }
+  });
+
+  it("answers justifiedBy null when who justified was removed, and note null when there is none", () => {
+    const response = toMemberAttendanceResponse(
+      ASSIGNMENT,
+      justifiedRow({ justifiedById: REMOVED_ID, justificationNote: null }),
+      [],
+      PEOPLE,
+      SEES_REASONS,
+    );
+
+    expect(response.justification).toEqual({
+      reason: AbsenceJustificationReason.HEALTH,
+      note: null,
+      justifiedBy: null,
+      justifiedAt: JUSTIFIED_AT,
+    });
+  });
+
+  it("throws for a reason without its author or its instant: the CHECK of the table forbids it", () => {
+    for (const broken of [{ justifiedById: null }, { justifiedAt: null }]) {
+      expect(() =>
+        toMemberAttendanceResponse(ASSIGNMENT, justifiedRow(broken), [], PEOPLE, SEES_REASONS),
+      ).toThrow("has no author or instant");
+      expect(() =>
+        toMemberAttendanceHistoryItem(justifiedRow(broken), LESSON, [], PEOPLE, SEES_REASONS),
+      ).toThrow("has no author or instant");
+    }
+  });
+});
+
+describe("toMemberAttendanceHistoryItem", () => {
+  it("maps the row with its id, the lesson, the status, when it was signed and nothing of who signed", () => {
+    expect(toMemberAttendanceHistoryItem(signedRow(), LESSON, [], PEOPLE, SEES_REASONS)).toEqual({
+      attendanceId: signedRow().id,
+      lesson: {
+        id: LESSON.id,
+        title: LESSON.title,
+        date: LESSON.date,
+        startTime: LESSON.startTime,
+        endTime: LESSON.endTime,
+      },
+      status: PRESENT,
+      confirmedAt: CONFIRMED_AT,
+      justified: false,
+      justification: null,
+      corrections: [],
+    });
+  });
+
+  it("shows the justification of an absence only to whoever can see the reasons, and justified to everybody (GUS-200)", () => {
+    const shown = toMemberAttendanceHistoryItem(justifiedRow(), LESSON, [], PEOPLE, SEES_REASONS);
+    const hidden = toMemberAttendanceHistoryItem(justifiedRow(), LESSON, [], PEOPLE, HIDES_REASONS);
+
+    expect(shown).toMatchObject({
+      attendanceId: signedRow().id,
+      status: ABSENT,
+      justified: true,
+      justification: {
+        reason: AbsenceJustificationReason.HEALTH,
+        note: NOTE,
+        justifiedBy: COORDINATOR,
+        justifiedAt: JUSTIFIED_AT,
+      },
+    });
+    expect(hidden).toMatchObject({ justified: true, justification: null });
+    expect(
+      toMemberAttendanceHistoryItem(
+        justifiedRow({ justifiedById: REMOVED_ID }),
+        LESSON,
+        [],
+        PEOPLE,
+        SEES_REASONS,
+      ).justification?.justifiedBy,
+    ).toBeNull();
   });
 });
 

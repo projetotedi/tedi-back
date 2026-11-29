@@ -1,5 +1,6 @@
 import { Check, Column, Entity, ForeignKey, Index } from "typeorm";
 import { BaseEntity } from "@shared/entities/base.entity";
+import { AbsenceJustificationReason } from "../enums/absence-justification-reason.enum";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 
 /**
@@ -16,6 +17,12 @@ import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
  * cancellation of the lesson reverses it (its history shows the `reversed`). A present row always
  * has one and an absent row never does: `ck_member_attendance_hour_entry`.
  *
+ * The justification of an absence (GUS-200) mirrors the one of a student: it only exists on an
+ * absence (`ck_member_attendance_justification_absent`), and its reason, who and when come together,
+ * the note only with a reason (`ck_member_attendance_justification_columns`). The note is free text
+ * that may carry health data: it never goes to an event (RNF-13). A justified absence is still an
+ * absence, and generates no hours.
+ *
  * The row is never deleted: the soft delete of BaseEntity is not used, and the unique index ignores
  * soft-deleted rows only by the convention of the repository. The foreign keys are declared on the
  * class, by table name and without relations, the same pattern as Lesson and HourEntry: the tables
@@ -28,6 +35,14 @@ import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 })
 @Index("idx_member_attendance_person_id", ["personId"])
 @Check("ck_member_attendance_hour_entry", `("status" = 'present') = ("hour_entry_id" IS NOT NULL)`)
+@Check(
+  "ck_member_attendance_justification_absent",
+  `"justification_reason" IS NULL OR "status" = 'absent'`,
+)
+@Check(
+  "ck_member_attendance_justification_columns",
+  `("justification_reason" IS NULL) = ("justified_by_id" IS NULL) AND ("justification_reason" IS NULL) = ("justified_at" IS NULL) AND ("justification_note" IS NULL OR "justification_reason" IS NOT NULL)`,
+)
 @ForeignKey("lesson_assignments", ["assignment_id"], ["id"], {
   name: "fk_member_attendance_assignment_id",
 })
@@ -38,6 +53,9 @@ import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 })
 @ForeignKey("hour_entries", ["hour_entry_id"], ["id"], {
   name: "fk_member_attendance_hour_entry_id",
+})
+@ForeignKey("people", ["justified_by_id"], ["id"], {
+  name: "fk_member_attendance_justified_by_id",
 })
 export class MemberAttendance extends BaseEntity {
   /** The confirmed assignment through which the attendance was signed the last time. */
@@ -69,4 +87,32 @@ export class MemberAttendance extends BaseEntity {
   /** The hour entry the presence generated; null for an absence. */
   @Column({ name: "hour_entry_id", type: "uuid", nullable: true, default: null })
   hourEntryId: string | null;
+
+  /** Why the member missed the lesson; null while the absence is not justified. */
+  @Column({
+    name: "justification_reason",
+    type: "enum",
+    enum: AbsenceJustificationReason,
+    enumName: "student_attendance_justification_reason_enum",
+    nullable: true,
+    default: null,
+  })
+  justificationReason: AbsenceJustificationReason | null;
+
+  /** Free text of the justification. Never in an event (RNF-13). */
+  @Column({
+    name: "justification_note",
+    type: "varchar",
+    length: 500,
+    nullable: true,
+    default: null,
+  })
+  justificationNote: string | null;
+
+  /** Who justified the absence the last time; null without a justification. */
+  @Column({ name: "justified_by_id", type: "uuid", nullable: true, default: null })
+  justifiedById: string | null;
+
+  @Column({ name: "justified_at", type: "timestamptz", nullable: true, default: null })
+  justifiedAt: Date | null;
 }

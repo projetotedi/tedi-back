@@ -25,6 +25,7 @@ import {
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
+import { AbsenceJustificationReason } from "../enums/absence-justification-reason.enum";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import { MemberAttendanceService } from "../services/member-attendance.service";
 
@@ -91,6 +92,26 @@ function signedRow(person: AuthUser, values: Partial<MemberAttendance> = {}): Me
     confirmedById: TEACHER.id,
     confirmedAt: EARLIER,
     hourEntryId: OLD_ENTRY,
+    justificationReason: null,
+    justificationNote: null,
+    justifiedById: null,
+    justifiedAt: null,
+    ...values,
+  });
+}
+
+/** An absence of the person, justified by the director, unless `values` says otherwise (GUS-200). */
+function justifiedAbsenceOf(
+  person: AuthUser,
+  values: Partial<MemberAttendance> = {},
+): MemberAttendance {
+  return signedRow(person, {
+    status: ABSENT,
+    hourEntryId: null,
+    justificationReason: AbsenceJustificationReason.HEALTH,
+    justificationNote: "Consulta médica marcada.",
+    justifiedById: DIRECTOR.id,
+    justifiedAt: EARLIER,
     ...values,
   });
 }
@@ -570,6 +591,52 @@ describe("MemberAttendanceService", () => {
       );
     });
 
+    it("corrects a justified absence to present clearing the justification in the same update (GUS-200)", async () => {
+      manager.find.mockResolvedValue([justifiedAbsenceOf(MONITOR)]);
+
+      await service.confirm(LESSON.id, { entries: [entry(MONITOR_ASSIGNMENT, PRESENT)] }, DIRECTOR);
+
+      expect(manager.update).toHaveBeenCalledTimes(1);
+      expect(manager.update).toHaveBeenCalledWith(
+        MemberAttendance,
+        { id: signedRow(MONITOR).id },
+        {
+          status: PRESENT,
+          hourEntryId: NEW_ENTRY,
+          confirmedById: DIRECTOR.id,
+          confirmedAt: NOW,
+          assignmentId: MONITOR_ASSIGNMENT.id,
+          updatedAt: NOW,
+          justificationReason: null,
+          justificationNote: null,
+          justifiedById: null,
+          justifiedAt: null,
+        },
+      );
+    });
+
+    it("MEMBER_ATTENDANCE_CORRECTED says whether the absence was justified before and after, and never the reason or the note of the justification (GUS-200)", async () => {
+      manager.find.mockResolvedValue([justifiedAbsenceOf(MONITOR), signedRow(OTHER_MONITOR)]);
+
+      await service.confirm(
+        LESSON.id,
+        {
+          entries: [entry(MONITOR_ASSIGNMENT, PRESENT), entry(OTHER_MONITOR_ASSIGNMENT, ABSENT)],
+        },
+        COORDINATOR,
+      );
+
+      const corrected = emitted().filter(
+        (event) => event.action === AuditableAction.MEMBER_ATTENDANCE_CORRECTED,
+      );
+      expect(corrected.map((event) => [event.before?.justified, event.after.justified])).toEqual([
+        [true, false],
+        [false, false],
+      ]);
+      expect(JSON.stringify(emitted())).not.toContain("Consulta médica marcada.");
+      expect(JSON.stringify(emitted())).not.toContain(AbsenceJustificationReason.HEALTH);
+    });
+
     it("finds the signed presence by the person, so a member assigned again is corrected and not signed twice", async () => {
       const previousAssignment = "01999a3e-7c1b-7000-8000-0000000000a0";
       manager.find.mockResolvedValue([signedRow(MONITOR, { assignmentId: previousAssignment })]);
@@ -858,6 +925,7 @@ describe("MemberAttendanceService", () => {
         confirmedAt: EARLIER,
         hourEntryId: OLD_ENTRY,
         assignmentId: MONITOR_ASSIGNMENT.id,
+        justified: false,
       });
       expect(emitted()[3].after).toEqual({
         status: ABSENT,
@@ -865,6 +933,7 @@ describe("MemberAttendanceService", () => {
         confirmedAt: NOW,
         hourEntryId: null,
         assignmentId: OTHER_MONITOR_ASSIGNMENT.id,
+        justified: false,
         correctionId: correctionId(0),
       });
 
@@ -951,22 +1020,28 @@ describe("MemberAttendanceService", () => {
       expect(list).toEqual([
         {
           assignmentId: TEACHER_ASSIGNMENT.id,
+          attendanceId: null,
           person: { id: TEACHER.id, name: `Person ${TEACHER.id.slice(-2)}` },
           role: AssignmentRole.TEACHER,
           status: null,
           confirmedBy: null,
           confirmedAt: null,
           hourEntryId: null,
+          justified: false,
+          justification: null,
           corrections: [],
         },
         {
           assignmentId: MONITOR_ASSIGNMENT.id,
+          attendanceId: signedRow(MONITOR).id,
           person: { id: MONITOR.id, name: `Person ${MONITOR.id.slice(-2)}` },
           role: AssignmentRole.MONITOR,
           status: PRESENT,
           confirmedBy: { id: TEACHER.id, name: `Person ${TEACHER.id.slice(-2)}` },
           confirmedAt: EARLIER,
           hourEntryId: OLD_ENTRY,
+          justified: false,
+          justification: null,
           corrections: [],
         },
         expect.objectContaining({
@@ -1049,6 +1124,34 @@ describe("MemberAttendanceService", () => {
       ]);
       expect(list[2].corrections.map((correction) => correction.id)).toEqual([ofOther.id]);
       expect(list[0].corrections).toEqual([]);
+    });
+
+    it("reads the name of who justified an absence in the same findRefsByIds, and shows the justification only to whoever can correct (GUS-200)", async () => {
+      attendanceRepository.find.mockResolvedValue([
+        justifiedAbsenceOf(MONITOR, { justifiedById: SUPERADMIN.id }),
+      ]);
+
+      const list = await service.listByLesson(LESSON.id, COORDINATOR);
+
+      expect(people.findRefsByIds).toHaveBeenCalledTimes(1);
+      expect(people.findRefsByIds).toHaveBeenCalledWith([
+        ...STAFF.map((a) => a.personId),
+        TEACHER.id,
+        SUPERADMIN.id,
+      ]);
+      expect(list[1]).toMatchObject({
+        attendanceId: signedRow(MONITOR).id,
+        justified: true,
+        justification: {
+          reason: AbsenceJustificationReason.HEALTH,
+          note: "Consulta médica marcada.",
+          justifiedBy: { id: SUPERADMIN.id, name: `Person ${SUPERADMIN.id.slice(-2)}` },
+          justifiedAt: EARLIER,
+        },
+      });
+
+      const toTheTeacher = await service.listByLesson(LESSON.id, TEACHER);
+      expect(toTheTeacher[1]).toMatchObject({ justified: true, justification: null });
     });
 
     it("reads no corrections for a lesson whose attendance is not signed yet", async () => {

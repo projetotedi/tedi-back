@@ -41,10 +41,12 @@ export class MemberAttendanceHistoryService {
    * filter runs after loading, because the status lives in `lessons`; the list is not paginated, so
    * nothing is lost (risk 5 of docs/ARCHITECTURE.md section 18).
    *
-   * Each item carries the corrections of its attendance, the oldest first, read for the rows that
-   * were kept in ONE query, with the names of who corrected in ONE call to
-   * `PeopleService.findRefsByIds`; the reason of a correction is shown only to whoever can correct
-   * attendance, by the same rule as the list of a lesson. A member without attendance reads neither.
+   * Each item carries the id of its attendance (the one the justification of an absence takes,
+   * GUS-200), whether the absence is justified, and the corrections of its attendance, the oldest
+   * first, read for the rows that were kept in ONE query, with the names of who corrected and of who
+   * justified in ONE call to `PeopleService.findRefsByIds` (none without an id to name); the reason
+   * of a correction and the justification are shown only to whoever can correct attendance, by the
+   * same rule as the list of a lesson. A member without attendance reads neither.
    *
    * 404 MEMBER_NOT_FOUND for an id that is not a member (the predicate of the member record), BEFORE
    * the scope. Scope (`members.view`): coordination and the superadmin read every member; a director
@@ -89,13 +91,12 @@ export class MemberAttendanceHistoryService {
 
     const corrections = await this.findCorrections(kept.map(({ row }) => row.id));
     const correctionsByRow = correctionsByAttendanceOf(corrections);
-    const correctors =
-      corrections.length === 0
-        ? []
-        : await this.people.findRefsByIds(
-            corrections.map((correction) => correction.correctedById),
-          );
-    const peopleById = new Map(correctors.map((person) => [person.id, person]));
+    const nameIds = [
+      ...corrections.map((correction) => correction.correctedById),
+      ...kept.flatMap(({ row }) => (row.justifiedById === null ? [] : [row.justifiedById])),
+    ];
+    const named = nameIds.length === 0 ? [] : await this.people.findRefsByIds(nameIds);
+    const peopleById = new Map(named.map((person) => [person.id, person]));
 
     return {
       totals: {

@@ -75,15 +75,33 @@ interface CorrectionBody {
   correctedAt: string;
 }
 
+interface JustificationBody {
+  reason: string;
+  note: string | null;
+  justifiedBy: { id: string; name: string } | null;
+  justifiedAt: string;
+}
+
 interface MemberAttendanceBody {
   assignmentId: string;
+  attendanceId: string | null;
   person: { id: string; name: string } | null;
   role: string;
   status: string | null;
   confirmedBy: { id: string; name: string } | null;
   confirmedAt: string | null;
   hourEntryId: string | null;
+  justified: boolean;
+  justification: JustificationBody | null;
   corrections: CorrectionBody[];
+}
+
+interface HistoryItemBody {
+  attendanceId: string;
+  lesson: { id: string };
+  status: string;
+  justified: boolean;
+  justification: JustificationBody | null;
 }
 
 interface CorrectionRow {
@@ -356,11 +374,11 @@ describe("member attendance routes (e2e)", () => {
     );
   }
 
-  /** The id of the attendance row of a person in the lesson of the scenery. */
-  async function attendanceIdOf(personId: string): Promise<string> {
+  /** The id of the attendance row of a person in a lesson, the one of the scenery by default. */
+  async function attendanceIdOf(personId: string, forLessonId = lessonId): Promise<string> {
     const rows: Array<{ id: string }> = await dataSource.query(
       `SELECT id FROM member_attendance WHERE lesson_id = $1 AND person_id = $2`,
-      [lessonId, personId],
+      [forLessonId, personId],
     );
     if (rows.length !== 1) throw new Error(`${personId} has ${rows.length} attendance rows.`);
     return rows[0].id;
@@ -778,17 +796,23 @@ describe("member attendance routes (e2e)", () => {
         ]);
         expect(list[0]).toEqual({
           assignmentId: teacherAssignment,
+          attendanceId: null,
           person: { id: teacher.id, name: "Teacher" },
           role: "teacher",
           status: null,
           confirmedBy: null,
           confirmedAt: null,
           hourEntryId: null,
+          justified: false,
+          justification: null,
           corrections: [],
         });
         expect(list[1]).toMatchObject({
+          attendanceId: await attendanceIdOf(monitor.id),
           status: "present",
           confirmedBy: { id: teacher.id },
+          justified: false,
+          justification: null,
           corrections: [],
         });
       }
@@ -830,6 +854,7 @@ describe("member attendance routes (e2e)", () => {
         totals: { present: 1, absent: 1 },
         items: [
           {
+            attendanceId: await attendanceIdOf(monitor.id, laterLesson),
             lesson: {
               id: laterLesson,
               title: "Teclado, mouse e janelas",
@@ -839,9 +864,12 @@ describe("member attendance routes (e2e)", () => {
             },
             status: "absent",
             confirmedAt: expect.any(String),
+            justified: false,
+            justification: null,
             corrections: [],
           },
           {
+            attendanceId: await attendanceIdOf(monitor.id),
             lesson: {
               id: lessonId,
               title: "Teclado, mouse e janelas",
@@ -851,6 +879,8 @@ describe("member attendance routes (e2e)", () => {
             },
             status: "present",
             confirmedAt: expect.any(String),
+            justified: false,
+            justification: null,
             corrections: [],
           },
         ],
@@ -1181,6 +1211,340 @@ describe("member attendance routes (e2e)", () => {
           ],
         });
       }
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // PATCH /member-attendance/:id/justify (GUS-200)
+  // ---------------------------------------------------------------------------
+
+  describe("PATCH /member-attendance/:id/justify (GUS-200)", () => {
+    const NOTE = "Consulta médica marcada.";
+
+    function justify(actor: Actor, id: string, body: Record<string, unknown>) {
+      return request(app.getHttpServer())
+        .patch(`/member-attendance/${id}/justify`)
+        .set("Cookie", actor.cookie)
+        .send(body);
+    }
+
+    /** The teacher signs the monitor absent; answers the id of the attendance of the monitor. */
+    async function monitorSignedAbsent(): Promise<string> {
+      await putAttendance(teacher, [{ assignmentId: monitorAssignment, status: "absent" }]).expect(
+        200,
+      );
+      return attendanceIdOf(monitor.id);
+    }
+
+    /** The justification columns of the attendance row, as the table has them. */
+    async function justificationColumnsOf(id: string): Promise<Record<string, unknown>> {
+      const rows: Array<Record<string, unknown>> = await dataSource.query(
+        `SELECT status, justification_reason, justification_note, justified_by_id, justified_at,
+                confirmed_by_id
+           FROM member_attendance WHERE id = $1`,
+        [id],
+      );
+      return rows[0];
+    }
+
+    function historyItemOf(body: { items: HistoryItemBody[] }, attendanceId: string) {
+      const item = body.items.find((candidate) => candidate.attendanceId === attendanceId);
+      if (item === undefined)
+        throw new Error(`The attendance ${attendanceId} is not in the history.`);
+      return item;
+    }
+
+    it("CA2: coordination justifies an absence of a monitor: the list and the history show it justified, it is still an absence, and no hour entry is created", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      const events = collectEvents();
+
+      const res = await justify(coordinator, attendanceId, {
+        reason: "health",
+        note: `  ${NOTE}  `,
+      }).expect(200);
+
+      const item = itemOf(res.body as MemberAttendanceBody[], monitorAssignment);
+      expect(item).toMatchObject({
+        attendanceId,
+        status: "absent",
+        hourEntryId: null,
+        confirmedBy: { id: teacher.id, name: "Teacher" },
+        justified: true,
+        justification: {
+          reason: "health",
+          note: NOTE,
+          justifiedBy: { id: coordinator.id, name: "Coordinator" },
+          justifiedAt: expect.any(String),
+        },
+      });
+      expect((res.body as MemberAttendanceBody[]).map((row) => row.assignmentId)).toEqual([
+        teacherAssignment,
+        monitorAssignment,
+        otherMonitorAssignment,
+      ]);
+
+      const stored = await justificationColumnsOf(attendanceId);
+      expect(stored).toMatchObject({
+        status: "absent",
+        justification_reason: "health",
+        justification_note: NOTE,
+        justified_by_id: coordinator.id,
+        confirmed_by_id: teacher.id,
+      });
+      expect((stored.justified_at as Date).toISOString()).toBe(item.justification?.justifiedAt);
+      expect(await entriesOf(lessonId)).toEqual([]);
+
+      const history = (await getHistory(coordinator, monitor.id).expect(200)).body as {
+        items: HistoryItemBody[];
+      };
+      expect(historyItemOf(history, attendanceId)).toMatchObject({
+        status: "absent",
+        justified: true,
+        justification: { reason: "health", note: NOTE },
+      });
+
+      expect(events.map((event) => event.action)).toEqual([
+        AuditableAction.MEMBER_ABSENCE_JUSTIFIED,
+      ]);
+      expect(events[0]).toMatchObject({
+        actorId: coordinator.id,
+        targetType: "member_attendance",
+        targetId: attendanceId,
+        before: { justified: false },
+        after: {
+          justified: true,
+          changedFields: ["justificationReason", "justificationNote"],
+        },
+      });
+      expect(JSON.stringify(events)).not.toContain(NOTE);
+      expect(JSON.stringify(events)).not.toContain("health");
+    });
+
+    it("answers 403 FORBIDDEN to the teacher of the lesson, a member, before the id and the body are read, and writes nothing", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      const events = collectEvents();
+
+      for (const id of [attendanceId, "not-a-uuid"]) {
+        const res = await justify(teacher, id, { reason: "other" }).expect(403);
+
+        expect(res.body).toEqual({ statusCode: 403, error: "FORBIDDEN", message: "Forbidden" });
+      }
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justification_reason: null,
+      });
+      expect(events).toEqual([]);
+    });
+
+    it("answers 403 SELF_ATTENDANCE_NOT_ALLOWED to a coordinator assigned and absent who justifies her own absence, in any letter case of the id", async () => {
+      const coordinatorAssignment = await confirmedAssignment(lessonId, coordinator, "monitor");
+      await putAttendance(director, [
+        { assignmentId: coordinatorAssignment, status: "absent" },
+      ]).expect(200);
+      const attendanceId = await attendanceIdOf(coordinator.id);
+
+      for (const id of [attendanceId, attendanceId.toUpperCase()]) {
+        const res = await justify(coordinator, id, { reason: "health" }).expect(403);
+
+        expect(res.body).toEqual({
+          statusCode: 403,
+          error: "SELF_ATTENDANCE_NOT_ALLOWED",
+          message: "You cannot justify your own absence.",
+        });
+      }
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justification_reason: null,
+      });
+
+      // Somebody else may: the director.
+      await justify(director, attendanceId, { reason: "health" }).expect(200);
+    });
+
+    it("answers 409 MEMBER_ATTENDANCE_NOT_ABSENT for a presence, and 409 LESSON_CANCELLED for an absence of a cancelled lesson", async () => {
+      await putAttendance(teacher, [
+        { assignmentId: monitorAssignment, status: "present" },
+        { assignmentId: otherMonitorAssignment, status: "absent" },
+      ]).expect(200);
+      const presence = await attendanceIdOf(monitor.id);
+      const absence = await attendanceIdOf(otherMonitor.id);
+
+      const notAbsent = await justify(coordinator, presence, { reason: "health" }).expect(409);
+      expect(notAbsent.body).toEqual({
+        statusCode: 409,
+        error: "MEMBER_ATTENDANCE_NOT_ABSENT",
+        message: "Only an absence can be justified.",
+      });
+
+      await request(app.getHttpServer())
+        .patch(`/lessons/${lessonId}/cancel`)
+        .set("Cookie", coordinator.cookie)
+        .send({ reason: "Feriado municipal." })
+        .expect(200);
+      for (const id of [absence, presence]) {
+        const cancelled = await justify(coordinator, id, { reason: "health" }).expect(409);
+        expect(cancelled.body).toEqual({
+          statusCode: 409,
+          error: "LESSON_CANCELLED",
+          message: "Cancelled lessons do not take attendance.",
+        });
+      }
+      expect(await justificationColumnsOf(absence)).toMatchObject({ justification_reason: null });
+    });
+
+    it("answers 404 MEMBER_ATTENDANCE_NOT_FOUND for an unknown and a malformed id", async () => {
+      for (const id of [UNKNOWN_ID, "not-a-uuid"]) {
+        const res = await justify(coordinator, id, { reason: "health" }).expect(404);
+
+        expect(res.body).toEqual({
+          statusCode: 404,
+          error: "MEMBER_ATTENDANCE_NOT_FOUND",
+          message: "Member attendance not found.",
+        });
+      }
+    });
+
+    it("answers 400 VALIDATION_FAILED with the field for a reason outside the enum, a missing reason and a note of 501 characters, and writes nothing", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      const fieldsOf = (body: { details?: Array<{ field: string }> }): string[] =>
+        (body.details ?? []).map((detail) => detail.field).sort();
+
+      for (const [body, fields] of [
+        [{ reason: "sick" }, ["reason"]],
+        [{ note: NOTE }, ["reason"]],
+        [{ reason: "health", note: "x".repeat(501) }, ["note"]],
+      ] as const) {
+        const res = await justify(coordinator, attendanceId, body).expect(400);
+
+        expect(res.body).toMatchObject({ statusCode: 400, error: "VALIDATION_FAILED" });
+        expect(fieldsOf(res.body as { details?: Array<{ field: string }> })).toEqual(fields);
+      }
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justification_reason: null,
+      });
+    });
+
+    it("the same justification again changes nothing and emits nothing; replacing the note emits changedFields; omitting it clears it", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      await justify(coordinator, attendanceId, { reason: "health", note: NOTE }).expect(200);
+      const firstAt = (await justificationColumnsOf(attendanceId)).justified_at as Date;
+      const events = collectEvents();
+
+      await justify(director, attendanceId, { reason: "health", note: NOTE }).expect(200);
+      expect(events).toEqual([]);
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justified_by_id: coordinator.id,
+        justified_at: firstAt,
+      });
+
+      const replaced = await justify(director, attendanceId, {
+        reason: "health",
+        note: "Exame de rotina.",
+      }).expect(200);
+      expect(itemOf(replaced.body as MemberAttendanceBody[], monitorAssignment)).toMatchObject({
+        justification: {
+          note: "Exame de rotina.",
+          justifiedBy: { id: director.id, name: "Director Tech" },
+        },
+      });
+      expect(events.map((event) => [event.before, event.after.changedFields])).toEqual([
+        [{ justified: true }, ["justificationNote"]],
+      ]);
+
+      await justify(director, attendanceId, { reason: "other" }).expect(200);
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justification_reason: "other",
+        justification_note: null,
+      });
+      expect(events.at(-1)?.after.changedFields).toEqual([
+        "justificationReason",
+        "justificationNote",
+      ]);
+    });
+
+    it("a correction to present clears the justification, and a correction back to absent does not restore it", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      await justify(coordinator, attendanceId, { reason: "health", note: NOTE }).expect(200);
+      const events = collectEvents();
+
+      const present = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "present" },
+      ]).expect(200);
+      expect(itemOf(present.body as MemberAttendanceBody[], monitorAssignment)).toMatchObject({
+        status: "present",
+        justified: false,
+        justification: null,
+      });
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        status: "present",
+        justification_reason: null,
+        justification_note: null,
+        justified_by_id: null,
+        justified_at: null,
+      });
+      const corrected = events.find(
+        (event) => event.action === AuditableAction.MEMBER_ATTENDANCE_CORRECTED,
+      );
+      expect([corrected?.before?.justified, corrected?.after.justified]).toEqual([true, false]);
+      expect(JSON.stringify(events)).not.toContain(NOTE);
+
+      const absent = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent" },
+      ]).expect(200);
+      expect(itemOf(absent.body as MemberAttendanceBody[], monitorAssignment)).toMatchObject({
+        status: "absent",
+        justified: false,
+        justification: null,
+      });
+    });
+
+    it("the teacher of the lesson reads the list with justified true and justification null; coordination and the director read the justification", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      await justify(coordinator, attendanceId, { reason: "health", note: NOTE }).expect(200);
+
+      for (const actor of [teacher, monitor]) {
+        const list = (await getAttendance(actor).expect(200)).body as MemberAttendanceBody[];
+        expect(itemOf(list, monitorAssignment)).toMatchObject({
+          attendanceId,
+          justified: true,
+          justification: null,
+        });
+        expect(JSON.stringify(list)).not.toContain(NOTE);
+      }
+      for (const actor of [coordinator, director]) {
+        const list = (await getAttendance(actor).expect(200)).body as MemberAttendanceBody[];
+        expect(itemOf(list, monitorAssignment).justification).toMatchObject({ note: NOTE });
+      }
+    });
+
+    it("a correction to present and a justification at the same time end without a 500, with a presence and no justification", async () => {
+      const attendanceId = await monitorSignedAbsent();
+
+      const [justified, corrected] = await Promise.all([
+        justify(coordinator, attendanceId, { reason: "health", note: NOTE }),
+        putAttendance(director, [{ assignmentId: monitorAssignment, status: "present" }]),
+      ]);
+
+      expect(corrected.status).toBe(200);
+      expect([200, 409]).toContain(justified.status);
+      if (justified.status === 409) {
+        expect(justified.body).toMatchObject({ error: "MEMBER_ATTENDANCE_NOT_ABSENT" });
+      }
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        status: "present",
+        justification_reason: null,
+        justification_note: null,
+        justified_by_id: null,
+        justified_at: null,
+      });
+      expect(await activeEntriesOf(lessonId)).toHaveLength(1);
+    });
+
+    it("answers 401 without a session", async () => {
+      const attendanceId = await monitorSignedAbsent();
+
+      await request(app.getHttpServer())
+        .patch(`/member-attendance/${attendanceId}/justify`)
+        .send({ reason: "health" })
+        .expect(401);
     });
   });
 });

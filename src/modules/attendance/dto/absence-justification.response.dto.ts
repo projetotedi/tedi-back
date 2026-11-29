@@ -5,7 +5,7 @@ import {
   AbsenceJustificationReason,
 } from "../enums/absence-justification-reason.enum";
 
-/** The justification of an absence of a student: why, the note, who and when. It may be health data. */
+/** The justification of an absence of a student or a member: why, the note, who and when. It may be health data. */
 export class AbsenceJustificationResponseDto {
   @ApiProperty({
     enum: AbsenceJustificationReason,

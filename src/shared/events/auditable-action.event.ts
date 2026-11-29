@@ -118,6 +118,8 @@ export enum AuditableAction {
   MEMBER_ATTENDANCE_CONFIRMED = "MEMBER_ATTENDANCE_CONFIRMED",
   /** A signed attendance changed status (present to absent or back), with who signed it before and after and the id of the correction; never its reason (RNF-13, GUS-168, GUS-180). */
   MEMBER_ATTENDANCE_CORRECTED = "MEMBER_ATTENDANCE_CORRECTED",
+  /** An absence of a member was justified, or its justification replaced; changedFields names the fields that changed, never their values (RNF-13, GUS-200). */
+  MEMBER_ABSENCE_JUSTIFIED = "MEMBER_ABSENCE_JUSTIFIED",
   /** The attendance of a student at a lesson was signed for the first time, present or absent; after carries ids, status and instant only (GUS-166). */
   STUDENT_ATTENDANCE_SIGNED = "STUDENT_ATTENDANCE_SIGNED",
   /** An absence of a student was justified, or its justification replaced; changedFields names the fields that changed, never their values: the reason and the note may be health data (RNF-13, GUS-166). */

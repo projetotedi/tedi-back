@@ -13,6 +13,7 @@ import { Role } from "@shared/enums/role.enum";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
+import { AbsenceJustificationReason } from "../enums/absence-justification-reason.enum";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import { MemberAttendanceHistoryService } from "../services/member-attendance-history.service";
 
@@ -68,14 +69,36 @@ const CANCELLED = lessonOf("01999a3e-7c1b-7000-8000-0000000000f4", {
   status: LessonStatus.CANCELLED,
 });
 
-function rowOf(id: string, lesson: LessonSummary, status: MemberAttendanceStatus) {
+function rowOf(
+  id: string,
+  lesson: LessonSummary,
+  status: MemberAttendanceStatus,
+  values: Partial<MemberAttendance> = {},
+) {
   return Object.assign(new MemberAttendance(), {
     id,
     lessonId: lesson.id,
     personId: MEMBER_ID,
     status,
     confirmedAt: new Date(`${lesson.date}T18:30:00.000Z`),
+    justificationReason: null,
+    justificationNote: null,
+    justifiedById: null,
+    justifiedAt: null,
+    ...values,
   });
+}
+
+const JUSTIFIED_AT = new Date("2026-03-18T13:00:00.000Z");
+
+/** The justification of an absence by `justifiedById` (GUS-200). */
+function justifiedBy(justifiedById: string): Partial<MemberAttendance> {
+  return {
+    justificationReason: AbsenceJustificationReason.HEALTH,
+    justificationNote: "Consulta médica marcada.",
+    justifiedById,
+    justifiedAt: JUSTIFIED_AT,
+  };
 }
 
 /** A correction of the attendance `rowId`, by the coordinator unless `values` says otherwise. */
@@ -193,6 +216,7 @@ describe("MemberAttendanceHistoryService", () => {
       MARCH_10_MORNING.id,
     ]);
     expect(history.items[0]).toEqual({
+      attendanceId: D2,
       lesson: {
         id: MARCH_17.id,
         title: MARCH_17.title,
@@ -202,6 +226,8 @@ describe("MemberAttendanceHistoryService", () => {
       },
       status: MemberAttendanceStatus.ABSENT,
       confirmedAt: new Date("2026-03-17T18:30:00.000Z"),
+      justified: false,
+      justification: null,
       corrections: [],
     });
     expect(history.totals).toEqual({ present: 2, absent: 1 });
@@ -328,6 +354,43 @@ describe("MemberAttendanceHistoryService", () => {
     });
     expect(people.findRefsByIds).toHaveBeenCalledTimes(1);
     expect(people.findRefsByIds).toHaveBeenCalledWith([DIRECTOR_OF_TECH.id, COORDINATOR.id]);
+  });
+
+  it("reads the names of who corrected and of who justified in ONE call, and maps the justification of each item (GUS-200)", async () => {
+    repository.find.mockResolvedValue([
+      rowOf(D2, MARCH_17, MemberAttendanceStatus.ABSENT, justifiedBy(DIRECTOR_OF_TECH.id)),
+      rowOf(D3, CANCELLED, MemberAttendanceStatus.ABSENT, justifiedBy(COORDINATOR.id)),
+      rowOf(D4, MARCH_10_AFTERNOON, MemberAttendanceStatus.PRESENT),
+    ]);
+    correctionRepository.find.mockResolvedValue([
+      correctionOf("01999a3e-7c1b-7000-8000-0000000c0001", D4, { correctedById: COORDINATOR.id }),
+    ]);
+
+    const history = await service.getByMember(MEMBER_ID, COORDINATOR);
+
+    // D3 is left out with its cancelled lesson: its justifier is not read.
+    expect(people.findRefsByIds).toHaveBeenCalledTimes(1);
+    expect(people.findRefsByIds).toHaveBeenCalledWith([COORDINATOR.id, DIRECTOR_OF_TECH.id]);
+    expect(history.items[0]).toMatchObject({
+      attendanceId: D2,
+      justified: true,
+      justification: {
+        reason: AbsenceJustificationReason.HEALTH,
+        note: "Consulta médica marcada.",
+        justifiedBy: { id: DIRECTOR_OF_TECH.id, name: `Person ${DIRECTOR_OF_TECH.id.slice(-2)}` },
+        justifiedAt: JUSTIFIED_AT,
+      },
+    });
+    expect(history.items[1]).toMatchObject({ justified: false, justification: null });
+
+    jest.clearAllMocks();
+    correctionRepository.find.mockResolvedValue([]);
+    const toTheDirector = await service.getByMember(MEMBER_ID, DIRECTOR_OF_TECH);
+    expect(people.findRefsByIds).toHaveBeenCalledWith([DIRECTOR_OF_TECH.id]);
+    expect(toTheDirector.items[0].justification?.justifiedBy).toEqual({
+      id: DIRECTOR_OF_TECH.id,
+      name: `Person ${DIRECTOR_OF_TECH.id.slice(-2)}`,
+    });
   });
 
   it("reads no names when there is no correction, and no corrections for a member without attendance or whose lessons are all cancelled", async () => {

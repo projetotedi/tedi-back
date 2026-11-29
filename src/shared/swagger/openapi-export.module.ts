@@ -47,6 +47,7 @@ import { LessonMemberAttendanceController } from "@modules/attendance/controller
 import { MemberAttendanceController } from "@modules/attendance/controllers/member-attendance.controller";
 import { LessonStudentAttendanceController } from "@modules/attendance/controllers/lesson-student-attendance.controller";
 import { StudentAttendanceController } from "@modules/attendance/controllers/student-attendance.controller";
+import { MemberAttendanceRecordsController } from "@modules/attendance/controllers/member-attendance-records.controller";
 import { DepartmentsController } from "@modules/people/controllers/departments.controller";
 import { MembersController } from "@modules/people/controllers/members.controller";
 import { MemberRegistrationsController } from "@modules/people/controllers/member-registrations.controller";
@@ -84,6 +85,7 @@ import { MemberAttendanceService } from "@modules/attendance/services/member-att
 import { MemberAttendanceHistoryService } from "@modules/attendance/services/member-attendance-history.service";
 import { StudentRollCallService } from "@modules/attendance/services/student-roll-call.service";
 import { StudentAttendanceRecordsService } from "@modules/attendance/services/student-attendance-records.service";
+import { MemberAbsenceJustificationService } from "@modules/attendance/services/member-absence-justification.service";
 import { DepartmentsService } from "@modules/people/services/departments.service";
 import { MembersService } from "@modules/people/services/members.service";
 import { MyProfileService } from "@modules/people/services/my-profile.service";
@@ -130,6 +132,7 @@ const THROTTLER_OPTIONS_TOKEN = "THROTTLER:MODULE_OPTIONS";
     MemberAttendanceController,
     LessonStudentAttendanceController,
     StudentAttendanceController,
+    MemberAttendanceRecordsController,
   ],
   providers: [
     {
@@ -390,6 +393,10 @@ const THROTTLER_OPTIONS_TOKEN = "THROTTLER:MODULE_OPTIONS";
     {
       provide: StudentAttendanceRecordsService,
       useValue: { justify: async () => ({}), correct: async () => ({}) },
+    },
+    {
+      provide: MemberAbsenceJustificationService,
+      useValue: { justify: async () => [] },
     },
     {
       provide: ConfigService,
