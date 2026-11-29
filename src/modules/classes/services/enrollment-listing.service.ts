@@ -68,7 +68,7 @@ export class EnrollmentListingService {
    * and then the person id (the order of a roll call), paginated and searchable by name. An archived
    * class answers 200, and an archived student with an old enrollment stays in it (history).
    *
-   * `phone` and `accessibilityNeed` of the students go out only when the actor can see students
+   * `phone` and `accessibilityNeeds` of the students go out only when the actor can see students
    * (students.view), asked once per request; null otherwise (section 19, M11). `attendanceRate` is
    * the one of the enrollment (section 18.1, S14), null while it has no roll call recorded.
    * `total` with `status=active` and no search is the `enrollmentsTotal` of the sheet of the class.
@@ -251,7 +251,7 @@ export class EnrollmentListingService {
         age: student.age,
         phone: student.phone,
         email: student.email,
-        accessibilityNeed: student.accessibilityNeed,
+        accessibilityNeeds: student.accessibilityNeeds,
         createdAt: student.createdAt,
         currentClasses: currentClasses.get(student.id) ?? [],
       })),

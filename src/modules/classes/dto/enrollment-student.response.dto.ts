@@ -1,8 +1,11 @@
 import { ApiProperty } from "@nestjs/swagger";
-import { AccessibilityNeed } from "@modules/people/services/students.service";
+import {
+  ACCESSIBILITY_NEED_ENUM_SCHEMA,
+  AccessibilityNeed,
+} from "@modules/people/services/students.service";
 
 /**
- * The student of an enrollment in the list of the class. `phone` and `accessibilityNeed` are
+ * The student of an enrollment in the list of the class. `phone` and `accessibilityNeeds` are
  * personal data (RNF-13): they come only to whoever can see students (students.view), and null to
  * everybody else, whatever the student has.
  */
@@ -37,9 +40,12 @@ export class EnrollmentStudentResponseDto {
   @ApiProperty({
     enum: AccessibilityNeed,
     enumName: "AccessibilityNeed",
+    enumSchema: ACCESSIBILITY_NEED_ENUM_SCHEMA,
+    isArray: true,
     nullable: true,
-    example: AccessibilityNeed.NONE,
-    description: "null when the caller cannot see students (students.view).",
+    example: [AccessibilityNeed.HEARING],
+    description:
+      "Categories, in the order of the enum; empty means no need. null when the caller cannot see students (students.view).",
   })
-  accessibilityNeed!: AccessibilityNeed | null;
+  accessibilityNeeds!: AccessibilityNeed[] | null;
 }

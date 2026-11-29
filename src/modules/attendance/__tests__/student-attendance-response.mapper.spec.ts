@@ -178,7 +178,7 @@ describe("student attendance response mapper", () => {
     const richPeople = new Map(
       [MARIA, BEATRIZ, COORDINATION].map((person) => [
         person.id,
-        { ...person, phone: "43999990000", age: 68, accessibilityNeed: "visual" },
+        { ...person, phone: "43999990000", age: 68, accessibilityNeeds: ["visual"] },
       ]),
     );
 

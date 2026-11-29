@@ -18,12 +18,19 @@ import {
 import { AccessibilityNeed } from "../enums/accessibility-need.enum";
 import { StudentListSort } from "../enums/student-list-sort.enum";
 
-/** The value of `accessibilityNeed` that means "some need": every category but `none`. */
+/** The value of `accessibilityNeed` that means "no need": the students whose list is empty. */
+export const NO_ACCESSIBILITY_NEED = "none";
+
+/** The value of `accessibilityNeed` that means "some need": the students whose list is not empty. */
 export const ANY_ACCESSIBILITY_NEED = "any";
 
-export type AccessibilityNeedFilter = AccessibilityNeed | typeof ANY_ACCESSIBILITY_NEED;
+export type AccessibilityNeedFilter =
+  | AccessibilityNeed
+  | typeof NO_ACCESSIBILITY_NEED
+  | typeof ANY_ACCESSIBILITY_NEED;
 
 const ACCESSIBILITY_NEED_FILTERS: readonly string[] = [
+  NO_ACCESSIBILITY_NEED,
   ...Object.values(AccessibilityNeed),
   ANY_ACCESSIBILITY_NEED,
 ];
@@ -97,7 +104,7 @@ export class ListStudentsQueryDto {
     type: String,
     example: "visual,hearing",
     description:
-      "One or more categories, comma separated (none, visual, hearing, motor, cognitive, other), or any: every category but none. The students of any of them. Omitted or empty lists every category.",
+      "One or more values, comma separated: a category (visual, hearing, motor, cognitive, other) lists the students that have it among their accessibilityNeeds; none, the students without any; any, the students with at least one. The students of any of the values. Omitted or empty lists every student.",
   })
   @IsOptional()
   @Transform(toList)

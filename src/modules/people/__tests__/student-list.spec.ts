@@ -2,7 +2,7 @@ import "reflect-metadata";
 import { Test } from "@nestjs/testing";
 import { Brackets, DataSource, WhereExpressionBuilder } from "typeorm";
 import { Clock } from "@shared/dates/clock";
-import { ANY_ACCESSIBILITY_NEED } from "../dto/list-students-query.dto";
+import { ANY_ACCESSIBILITY_NEED, NO_ACCESSIBILITY_NEED } from "../dto/list-students-query.dto";
 import { Person } from "../entities/person.entity";
 import { AccessibilityNeed } from "../enums/accessibility-need.enum";
 import { StudentListSort } from "../enums/student-list-sort.enum";
@@ -16,9 +16,6 @@ const OTHER_STUDENT_ID = "01999a3e-7c1b-7000-8000-000000000002";
 const NOW = new Date("2026-10-02T01:30:00.000Z");
 const REGISTERED_AT = new Date("2026-03-03T13:00:00.000Z");
 
-const ACCESSIBILITY_NEED_CONDITION =
-  "student_profile.accessibility_need IN (:...accessibilityNeeds)";
-
 function row(overrides: Partial<StudentListEntryRow> = {}): StudentListEntryRow {
   return {
     id: STUDENT_ID,
@@ -26,7 +23,7 @@ function row(overrides: Partial<StudentListEntryRow> = {}): StudentListEntryRow 
     birthDate: "1958-10-02",
     phone: "43999990000",
     email: "maria.santos@example.com",
-    accessibilityNeed: AccessibilityNeed.VISUAL,
+    accessibilityNeeds: [AccessibilityNeed.VISUAL],
     createdAt: REGISTERED_AT,
     ...overrides,
   };
@@ -178,41 +175,46 @@ describe("StudentsService.listStudents", () => {
     ]);
   });
 
-  it("expands any to every category but none, keeps a union with the other values, and ignores an empty list", async () => {
-    const accessibilityNeedsOf = async (
+  it("filters by the overlap of the list for categories, by its cardinality for none and any, in one OR, and ignores an empty list", async () => {
+    const accessibilityConditionOf = async (
       filter: Parameters<StudentsService["listStudents"]>[0]["accessibilityNeed"],
-    ): Promise<unknown> => {
+    ): Promise<[string, Record<string, unknown> | undefined] | undefined> => {
       builder.andWhere.mockClear();
       await service.listStudents({ accessibilityNeed: filter });
-      const condition = conditions().find(([sql]) => sql === ACCESSIBILITY_NEED_CONDITION);
-      return condition?.[1];
+      return conditions().find(([sql]) => sql.includes("accessibility_needs"));
     };
-    const everyNeedButNone = [
-      AccessibilityNeed.VISUAL,
-      AccessibilityNeed.HEARING,
-      AccessibilityNeed.MOTOR,
-      AccessibilityNeed.COGNITIVE,
-      AccessibilityNeed.OTHER,
-    ];
+    const ANY = "cardinality(student_profile.accessibility_needs) > 0";
+    const NONE = "cardinality(student_profile.accessibility_needs) = 0";
+    const OVERLAP =
+      "student_profile.accessibility_needs && :accessibilityNeeds::student_profiles_accessibility_needs_enum[]";
 
-    await expect(accessibilityNeedsOf([ANY_ACCESSIBILITY_NEED])).resolves.toEqual({
-      accessibilityNeeds: everyNeedButNone,
-    });
+    await expect(accessibilityConditionOf([ANY_ACCESSIBILITY_NEED])).resolves.toEqual([
+      `(${ANY})`,
+      { accessibilityNeeds: [] },
+    ]);
+    await expect(accessibilityConditionOf([NO_ACCESSIBILITY_NEED])).resolves.toEqual([
+      `(${NONE})`,
+      { accessibilityNeeds: [] },
+    ]);
+    // The categories go in the order of the enum, as one array parameter.
     await expect(
-      accessibilityNeedsOf([ANY_ACCESSIBILITY_NEED, AccessibilityNeed.NONE]),
-    ).resolves.toEqual({ accessibilityNeeds: [...everyNeedButNone, AccessibilityNeed.NONE] });
+      accessibilityConditionOf([AccessibilityNeed.OTHER, AccessibilityNeed.VISUAL]),
+    ).resolves.toEqual([
+      `(${OVERLAP})`,
+      { accessibilityNeeds: [AccessibilityNeed.VISUAL, AccessibilityNeed.OTHER] },
+    ]);
     await expect(
-      accessibilityNeedsOf([AccessibilityNeed.VISUAL, ANY_ACCESSIBILITY_NEED]),
-    ).resolves.toEqual({ accessibilityNeeds: everyNeedButNone });
-    await expect(accessibilityNeedsOf([AccessibilityNeed.VISUAL])).resolves.toEqual({
-      accessibilityNeeds: [AccessibilityNeed.VISUAL],
-    });
+      accessibilityConditionOf([NO_ACCESSIBILITY_NEED, AccessibilityNeed.HEARING]),
+    ).resolves.toEqual([
+      `(${NONE} OR ${OVERLAP})`,
+      { accessibilityNeeds: [AccessibilityNeed.HEARING] },
+    ]);
     await expect(
-      accessibilityNeedsOf([AccessibilityNeed.NONE, AccessibilityNeed.HEARING]),
-    ).resolves.toEqual({ accessibilityNeeds: [AccessibilityNeed.NONE, AccessibilityNeed.HEARING] });
-    // An empty list (accessibilityNeed=) filters nothing and never builds an IN ().
-    await expect(accessibilityNeedsOf([])).resolves.toBeUndefined();
-    await expect(accessibilityNeedsOf(undefined)).resolves.toBeUndefined();
+      accessibilityConditionOf([ANY_ACCESSIBILITY_NEED, NO_ACCESSIBILITY_NEED]),
+    ).resolves.toEqual([`(${ANY} OR ${NONE})`, { accessibilityNeeds: [] }]);
+    // An empty list (accessibilityNeed=) filters nothing.
+    await expect(accessibilityConditionOf([])).resolves.toBeUndefined();
+    await expect(accessibilityConditionOf(undefined)).resolves.toBeUndefined();
   });
 
   it("orders by the student registration, newest first, with sort=createdAt", async () => {
@@ -235,6 +237,11 @@ describe("StudentsService.listStudents", () => {
 
     expect(builder.addSelect).toHaveBeenCalledWith("person.email", "email");
     expect(builder.addSelect).toHaveBeenCalledWith("student_profile.created_at", "createdAt");
+    // As text[]: node-postgres would answer an array of an enum type as the text "{a,b}".
+    expect(builder.addSelect).toHaveBeenCalledWith(
+      "student_profile.accessibility_needs::text[]",
+      "accessibilityNeeds",
+    );
     expect(clock.now).toHaveBeenCalledTimes(1);
     // São Paulo day 2026-10-01: born 1958-10-02 is 67 still, born 1958-10-01 is 68 today.
     expect(page).toEqual({
@@ -246,7 +253,7 @@ describe("StudentsService.listStudents", () => {
           age: 67,
           phone: "43999990000",
           email: "maria.santos@example.com",
-          accessibilityNeed: AccessibilityNeed.VISUAL,
+          accessibilityNeeds: [AccessibilityNeed.VISUAL],
           createdAt: REGISTERED_AT,
         },
         {
@@ -256,7 +263,7 @@ describe("StudentsService.listStudents", () => {
           age: 68,
           phone: null,
           email: null,
-          accessibilityNeed: AccessibilityNeed.VISUAL,
+          accessibilityNeeds: [AccessibilityNeed.VISUAL],
           createdAt: REGISTERED_AT,
         },
       ],

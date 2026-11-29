@@ -36,7 +36,7 @@ describe("CreateStudentDto", () => {
     expect(errors).toHaveLength(0);
     expect(dto.name).toBe("Maria Silva Santos");
     expect(dto.birthDate).toBe("1958-04-12");
-    expect(dto.accessibilityNeed).toBeUndefined();
+    expect(dto.accessibilityNeeds).toBeUndefined();
   });
 
   it("reports field name when name is missing or blank", async () => {
@@ -121,19 +121,33 @@ describe("CreateStudentDto", () => {
     expect((await checkCreate({ ...VALID_BODY, email: "not-an-email" })).fields).toEqual(["email"]);
   });
 
-  it("rejects an accessibilityNeed outside the enum", async () => {
+  it("accepts a list of accessibilityNeeds, the empty one and every category together", async () => {
     for (const value of Object.values(AccessibilityNeed)) {
-      expect((await checkCreate({ ...VALID_BODY, accessibilityNeed: value })).errors).toHaveLength(
-        0,
-      );
+      expect(
+        (await checkCreate({ ...VALID_BODY, accessibilityNeeds: [value] })).errors,
+      ).toHaveLength(0);
     }
+    expect((await checkCreate({ ...VALID_BODY, accessibilityNeeds: [] })).errors).toHaveLength(0);
 
-    expect((await checkCreate({ ...VALID_BODY, accessibilityNeed: "blind" })).fields).toEqual([
-      "accessibilityNeed",
-    ]);
-    // null is rejected too: "none" already means "no need".
-    expect((await checkCreate({ ...VALID_BODY, accessibilityNeed: null })).fields).toEqual([
-      "accessibilityNeed",
+    const all = await checkCreate({
+      ...VALID_BODY,
+      accessibilityNeeds: Object.values(AccessibilityNeed),
+    });
+    expect(all.errors).toHaveLength(0);
+    expect(all.dto.accessibilityNeeds).toEqual(Object.values(AccessibilityNeed));
+  });
+
+  it.each([
+    ["a category outside the enum", ["blind"]],
+    ["none, which is the empty list now", ["none"]],
+    ["a category among others outside the enum", ["visual", "blind"]],
+    ["a repeated category", ["visual", "hearing", "visual"]],
+    ["a single category instead of a list", "visual"],
+    // null is rejected too: the empty list already means "no need".
+    ["null", null],
+  ])("rejects accessibilityNeeds with %s", async (_, accessibilityNeeds) => {
+    expect((await checkCreate({ ...VALID_BODY, accessibilityNeeds })).fields).toEqual([
+      "accessibilityNeeds",
     ]);
   });
 });
@@ -149,10 +163,10 @@ describe("UpdateStudentDto", () => {
     expect(dto.birthDate).toBeUndefined();
   });
 
-  it("rejects null name, birthDate and accessibilityNeed", async () => {
-    const { fields } = await checkUpdate({ name: null, birthDate: null, accessibilityNeed: null });
+  it("rejects null name, birthDate and accessibilityNeeds", async () => {
+    const { fields } = await checkUpdate({ name: null, birthDate: null, accessibilityNeeds: null });
 
-    expect(fields).toEqual(["accessibilityNeed", "birthDate", "name"]);
+    expect(fields).toEqual(["accessibilityNeeds", "birthDate", "name"]);
     expect((await checkUpdate({ name: "   " })).fields).toEqual(["name"]);
     expect((await checkUpdate({ birthDate: "12/04/1958" })).fields).toEqual(["birthDate"]);
   });
@@ -175,5 +189,18 @@ describe("UpdateStudentDto", () => {
     expect(dto.phone).toBeNull();
     expect(dto.classNeeds).toBeNull();
     expect(dto.hasSmartphone).toBeNull();
+  });
+
+  it("takes the empty list of accessibilityNeeds to clear it, and rejects a repeated category", async () => {
+    const cleared = await checkUpdate({ accessibilityNeeds: [] });
+    expect(cleared.errors).toHaveLength(0);
+    expect(cleared.dto.accessibilityNeeds).toEqual([]);
+
+    expect((await checkUpdate({ accessibilityNeeds: ["motor", "motor"] })).fields).toEqual([
+      "accessibilityNeeds",
+    ]);
+    expect((await checkUpdate({ accessibilityNeeds: ["none"] })).fields).toEqual([
+      "accessibilityNeeds",
+    ]);
   });
 });

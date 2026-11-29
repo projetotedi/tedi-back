@@ -72,7 +72,7 @@ interface ClassEnrollmentItem {
     name: string;
     age: number;
     phone: string | null;
-    accessibilityNeed: string | null;
+    accessibilityNeeds: string[] | null;
   };
   status: string;
   enrolledAt: string;
@@ -87,7 +87,7 @@ interface StudentItem {
   age: number;
   phone?: string | null;
   email?: string | null;
-  accessibilityNeed?: string;
+  accessibilityNeeds?: string[];
   createdAt?: string;
   currentClasses: ClassRef[];
 }
@@ -184,7 +184,7 @@ describe("Enrollment listings (e2e)", () => {
       birthDate?: string;
       phone?: string;
       email?: string;
-      accessibilityNeed?: string;
+      accessibilityNeeds?: string[];
       archived?: boolean;
     } = {},
   ): Promise<string> {
@@ -194,7 +194,7 @@ describe("Enrollment listings (e2e)", () => {
       birthDate: input.birthDate,
       phone: input.phone,
       email: input.email,
-      accessibilityNeed: input.accessibilityNeed,
+      accessibilityNeeds: input.accessibilityNeeds,
       archivedById: input.archived === true ? director.id : undefined,
     });
   }
@@ -230,11 +230,11 @@ describe("Enrollment listings (e2e)", () => {
   // ---------------------------------------------------------------------------
 
   describe("GET /classes/:id/enrollments (listClassEnrollments)", () => {
-    it("lists every status by default, ordered by the name of the student, with student id, name, age, phone, accessibilityNeed, status, enrolledAt, statusChangedAt and attendanceRate null", async () => {
+    it("lists every status by default, ordered by the name of the student, with student id, name, age, phone, accessibilityNeeds, status, enrolledAt, statusChangedAt and attendanceRate null", async () => {
       const bruno = await student("Bruno Lima", {
         birthDate: "1958-04-15",
         phone: "43988887777",
-        accessibilityNeed: "hearing",
+        accessibilityNeeds: ["hearing", "motor"],
       });
       const ana = await student("Ana Souza");
       const carla = await student("Carla Dias");
@@ -261,7 +261,7 @@ describe("Enrollment listings (e2e)", () => {
           name: "Bruno Lima",
           age: 68,
           phone: "43988887777",
-          accessibilityNeed: "hearing",
+          accessibilityNeeds: ["hearing", "motor"],
         },
         status: "active",
         enrolledAt: FIRST_ENROLLED_AT.toISOString(),
@@ -545,7 +545,7 @@ describe("Enrollment listings (e2e)", () => {
     /** Ana active in INFO-A and SMART-A, Bruno dropped from INFO-A, Davi active in SMART-A only. */
     async function scenery() {
       const smart = await addClass("SMART-A", { courseId: smartphones });
-      const ana = await student("Ana", { phone: "43999990000", accessibilityNeed: "visual" });
+      const ana = await student("Ana", { phone: "43999990000", accessibilityNeeds: ["visual"] });
       const bruno = await student("Bruno");
       const carla = await student("Carla");
       const davi = await student("Davi");
@@ -576,7 +576,7 @@ describe("Enrollment listings (e2e)", () => {
           age: expect.any(Number),
           phone: "43999990000",
           email: null,
-          accessibilityNeed: "visual",
+          accessibilityNeeds: ["visual"],
           createdAt: expect.any(String),
           currentClasses: [
             {

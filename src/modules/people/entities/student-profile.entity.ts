@@ -6,7 +6,7 @@ import { AccessibilityNeed } from "../enums/accessibility-need.enum";
 /**
  * Student data of a Person (RF-003). 1:1 with people through the unique person_id,
  * so the same Person can be student and member without a second record (RN-09).
- * accessibilityNeed, supportResource and classNeeds describe what the person needs
+ * accessibilityNeeds, supportResource and classNeeds describe what the person needs
  * in class, never a diagnosis (RNF-13). Phone and emergency contact are never logged.
  *
  * Foreign keys are declared on the class, by table name, and without relations: this
@@ -53,14 +53,19 @@ export class StudentProfile extends BaseEntity {
   })
   emergencyContactPhone: string | null;
 
+  /**
+   * The categories of the student, each once, in the order of the enum (the service normalizes it).
+   * Empty means no need: there is no "none" category (ReplaceStudentAccessibilityNeedWithList).
+   */
   @Column({
-    name: "accessibility_need",
+    name: "accessibility_needs",
     type: "enum",
     enum: AccessibilityNeed,
-    enumName: "student_profiles_accessibility_need_enum",
-    default: AccessibilityNeed.NONE,
+    enumName: "student_profiles_accessibility_needs_enum",
+    array: true,
+    default: [],
   })
-  accessibilityNeed: AccessibilityNeed;
+  accessibilityNeeds: AccessibilityNeed[];
 
   @Column({ name: "support_resource", type: "varchar", length: 500, nullable: true, default: null })
   supportResource: string | null;

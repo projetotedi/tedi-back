@@ -297,7 +297,10 @@ describe("people repository (e2e)", () => {
         .getMetadata(entity)
         .columns.map((column) => ({
           name: column.databaseName,
-          type: column.type === "enum" ? (column.enumName ?? "") : UDT_NAME[String(column.type)],
+          // An array column is the type of its element with "_" in front, as Postgres names it.
+          type:
+            (column.isArray ? "_" : "") +
+            (column.type === "enum" ? (column.enumName ?? "") : UDT_NAME[String(column.type)]),
           length: column.length ? Number(column.length) : null,
           nullable: column.isNullable,
         }))
@@ -561,7 +564,7 @@ describe("people repository (e2e)", () => {
       expect(columns.exit_note).toMatchObject({ type: "text", length: null });
     });
 
-    it("defaults accessibility_need to none", async () => {
+    it("defaults accessibility_needs to the empty list", async () => {
       const person = await service.save({ name: "Maria" });
 
       await dataSource.query(
@@ -570,11 +573,42 @@ describe("people repository (e2e)", () => {
         [person.id],
       );
 
-      const rows: Array<{ accessibility_need: string }> = await dataSource.query(
-        `SELECT accessibility_need FROM student_profiles WHERE person_id = $1`,
+      const rows: Array<{ accessibility_needs: string[] }> = await dataSource.query(
+        `SELECT accessibility_needs::text[] AS accessibility_needs
+           FROM student_profiles WHERE person_id = $1`,
         [person.id],
       );
-      expect(rows).toEqual([{ accessibility_need: "none" }]);
+      expect(rows).toEqual([{ accessibility_needs: [] }]);
+    });
+
+    it("has the enum type student_profiles_accessibility_needs_enum with the values of AccessibilityNeed, in order, and no none", async () => {
+      const rows: Array<{ enumlabel: string }> = await dataSource.query(
+        `SELECT e.enumlabel
+           FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+          WHERE t.typname = 'student_profiles_accessibility_needs_enum'
+          ORDER BY e.enumsortorder`,
+      );
+
+      expect(rows.map((row) => row.enumlabel)).toEqual(Object.values(AccessibilityNeed));
+      expect(rows.map((row) => row.enumlabel)).not.toContain("none");
+
+      // The type of the single category is gone with its column.
+      const old: Array<{ typname: string }> = await dataSource.query(
+        `SELECT typname FROM pg_type WHERE typname = 'student_profiles_accessibility_need_enum'`,
+      );
+      expect(old).toEqual([]);
+    });
+
+    it("rejects a value outside the enum in accessibility_needs with 22P02", async () => {
+      const person = await service.save({ name: "Maria" });
+
+      await expect(
+        dataSource.query(
+          `INSERT INTO student_profiles (id, person_id, created_by_id, accessibility_needs)
+           VALUES (gen_random_uuid(), $1, $1, '{visual,none}')`,
+          [person.id],
+        ),
+      ).rejects.toMatchObject({ code: "22P02" });
     });
 
     it("rejects a second profile for the same person with 23505", async () => {
@@ -611,7 +645,7 @@ describe("people repository (e2e)", () => {
           howFoundUs: "Indicação de uma amiga",
           emergencyContactName: "Ana Santos",
           emergencyContactPhone: "43988887777",
-          accessibilityNeed: AccessibilityNeed.COGNITIVE,
+          accessibilityNeeds: [AccessibilityNeed.HEARING, AccessibilityNeed.COGNITIVE],
           supportResource: "Fonte ampliada",
           classNeeds: "Sentar perto do projetor",
           createdById: actor.id,
@@ -634,7 +668,7 @@ describe("people repository (e2e)", () => {
         howFoundUs: "Indicação de uma amiga",
         emergencyContactName: "Ana Santos",
         emergencyContactPhone: "43988887777",
-        accessibilityNeed: AccessibilityNeed.COGNITIVE,
+        accessibilityNeeds: [AccessibilityNeed.HEARING, AccessibilityNeed.COGNITIVE],
         supportResource: "Fonte ampliada",
         classNeeds: "Sentar perto do projetor",
         createdById: actor.id,
@@ -664,7 +698,7 @@ describe("people repository (e2e)", () => {
         archivedById: null,
         archiveReason: null,
       });
-      expect(loaded.accessibilityNeed).toBe(AccessibilityNeed.NONE);
+      expect(loaded.accessibilityNeeds).toEqual([]);
     });
 
     it("defaults must_change_password to false", async () => {

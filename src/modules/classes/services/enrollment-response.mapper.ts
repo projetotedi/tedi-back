@@ -66,7 +66,7 @@ export function toEnrollmentResponse(
 /**
  * One enrollment of the list of a class. `canSeeStudentContact` is the decision of the policy
  * (students.view) and has no default on purpose: whoever calls decides, every time, whether the phone
- * and the accessibility need of the student go out (RNF-13); without it they are null.
+ * and the accessibility needs of the student go out (RNF-13); without it they are null.
  *
  * `attendanceRate` is the attendance rate of the enrollment (GUS-166, section 18.1, S14), which the
  * caller read through the `EnrollmentAttendanceRegistry` in one call per page: presences over the
@@ -84,7 +84,7 @@ export function toClassEnrollmentItem(
       name: student.name,
       age: student.age,
       phone: options.canSeeStudentContact ? student.phone : null,
-      accessibilityNeed: options.canSeeStudentContact ? student.accessibilityNeed : null,
+      accessibilityNeeds: options.canSeeStudentContact ? student.accessibilityNeeds : null,
     },
     status: row.status,
     enrolledAt: row.enrolledAt,

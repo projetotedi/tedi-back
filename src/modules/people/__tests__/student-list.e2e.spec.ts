@@ -58,7 +58,7 @@ const MARIA = {
   howFoundUs: "Indicação de uma amiga",
   emergencyContactName: "Ana Santos",
   emergencyContactPhone: "43988887777",
-  accessibilityNeed: "visual",
+  accessibilityNeeds: ["visual"],
   supportResource: "Fonte ampliada",
   classNeeds: "Sentar perto do projetor",
 };
@@ -75,7 +75,7 @@ interface StudentItem {
   age: number;
   phone: string | null;
   email: string | null;
-  accessibilityNeed: string;
+  accessibilityNeeds: string[];
   createdAt: string;
 }
 
@@ -153,7 +153,7 @@ describe("GET /students (e2e)", () => {
     input: {
       phone?: string;
       email?: string;
-      accessibilityNeed?: string;
+      accessibilityNeeds?: string[];
       archived?: boolean;
     } = {},
   ): Promise<string> {
@@ -162,7 +162,7 @@ describe("GET /students (e2e)", () => {
       createdById: director.id,
       phone: input.phone,
       email: input.email,
-      accessibilityNeed: input.accessibilityNeed,
+      accessibilityNeeds: input.accessibilityNeeds,
       archivedById: input.archived === true ? coordinator.id : undefined,
     });
   }
@@ -201,7 +201,7 @@ describe("GET /students (e2e)", () => {
     ]);
   });
 
-  it("answers each item with exactly id, name, birthDate, age, phone, email, accessibilityNeed and createdAt", async () => {
+  it("answers each item with exactly id, name, birthDate, age, phone, email, accessibilityNeeds and createdAt", async () => {
     const created = await request(app.getHttpServer())
       .post("/students")
       .set("Cookie", director.cookie)
@@ -222,7 +222,7 @@ describe("GET /students (e2e)", () => {
           age: ageOn("1958-04-12", todayInAppTimeZone()),
           phone: "43999990000",
           email: "maria.santos@example.com",
-          accessibilityNeed: "visual",
+          accessibilityNeeds: ["visual"],
           createdAt,
         },
       ],
@@ -275,21 +275,24 @@ describe("GET /students (e2e)", () => {
     expect(await names("?search=2222")).toEqual(["Bruno"]);
   });
 
-  it("filters by accessibilityNeed: visual, any and hearing", async () => {
-    await student("Ana", { accessibilityNeed: "none" });
-    await student("Bruno", { accessibilityNeed: "visual" });
-    await student("Carla", { accessibilityNeed: "hearing" });
+  it("filters by accessibilityNeed: a category is in the list, none is the empty list, any is a list that is not", async () => {
+    await student("Ana", { accessibilityNeeds: [] });
+    await student("Bruno", { accessibilityNeeds: ["visual"] });
+    await student("Carla", { accessibilityNeeds: ["hearing"] });
+    await student("Davi", { accessibilityNeeds: ["visual", "motor"] });
 
-    expect(await names("?accessibilityNeed=visual")).toEqual(["Bruno"]);
-    expect(await names("?accessibilityNeed=any")).toEqual(["Bruno", "Carla"]);
+    expect(await names("?accessibilityNeed=visual")).toEqual(["Bruno", "Davi"]);
+    expect(await names("?accessibilityNeed=motor")).toEqual(["Davi"]);
+    expect(await names("?accessibilityNeed=any")).toEqual(["Bruno", "Carla", "Davi"]);
+    expect(await names("?accessibilityNeed=none")).toEqual(["Ana"]);
     expect(await names("?accessibilityNeed=hearing")).toEqual(["Carla"]);
-    expect(await names("?accessibilityNeed=visual,none")).toEqual(["Ana", "Bruno"]);
-    expect(await names("?accessibilityNeed=visual&accessibilityNeed=hearing")).toEqual([
-      "Bruno",
+    expect(await names("?accessibilityNeed=visual,none")).toEqual(["Ana", "Bruno", "Davi"]);
+    expect(await names("?accessibilityNeed=hearing&accessibilityNeed=motor")).toEqual([
       "Carla",
+      "Davi",
     ]);
     // Empty filters nothing.
-    expect(await names("?accessibilityNeed=")).toEqual(["Ana", "Bruno", "Carla"]);
+    expect(await names("?accessibilityNeed=")).toEqual(["Ana", "Bruno", "Carla", "Davi"]);
   });
 
   it("lists only the ids asked, with the normal pagination", async () => {
@@ -339,9 +342,13 @@ describe("GET /students (e2e)", () => {
   });
 
   it("combines search with the other filters with AND: the phone never brings back an archived student or another category", async () => {
-    await student("Ana", { phone: "(11) 98888-1111", accessibilityNeed: "visual", archived: true });
-    await student("Bruno", { phone: "11988882222", accessibilityNeed: "visual" });
-    await student("Carla", { phone: "11988883333", accessibilityNeed: "hearing" });
+    await student("Ana", {
+      phone: "(11) 98888-1111",
+      accessibilityNeeds: ["visual"],
+      archived: true,
+    });
+    await student("Bruno", { phone: "11988882222", accessibilityNeeds: ["visual"] });
+    await student("Carla", { phone: "11988883333", accessibilityNeeds: ["hearing"] });
 
     expect(await names("?search=98888")).toEqual(["Bruno", "Carla"]);
     expect(await names("?search=98888&accessibilityNeed=visual")).toEqual(["Bruno"]);

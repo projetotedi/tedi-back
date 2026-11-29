@@ -316,7 +316,7 @@ describe("student attendance routes (e2e)", () => {
       name,
       createdById: coordinator.id,
       phone: "43999990000",
-      accessibilityNeed: "visual",
+      accessibilityNeeds: ["visual"],
     });
     const enrollmentId = await insertEnrollment(dataSource, {
       classId: values.forClassId ?? classId,

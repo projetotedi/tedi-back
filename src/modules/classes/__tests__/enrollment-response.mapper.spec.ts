@@ -234,7 +234,7 @@ describe("enrollment response mapper", () => {
     expect(toStudentEnrollmentItem(row, BASIC, null).attendanceRate).toBeNull();
   });
 
-  it("answers the attendanceRate it is given, and phone and accessibilityNeed only with canSeeStudentContact", () => {
+  it("answers the attendanceRate it is given, and phone and accessibilityNeeds only with canSeeStudentContact", () => {
     const row = {
       id: ENROLLMENT_ID,
       studentId: STUDENT_ID,
@@ -249,7 +249,7 @@ describe("enrollment response mapper", () => {
       age: 68,
       phone: "43999990000",
       email: "maria.silva@example.com",
-      accessibilityNeed: AccessibilityNeed.VISUAL,
+      accessibilityNeeds: [AccessibilityNeed.VISUAL],
       createdAt: ENROLLED_AT,
     };
 
@@ -263,7 +263,7 @@ describe("enrollment response mapper", () => {
         name: "Maria Silva",
         age: 68,
         phone: "43999990000",
-        accessibilityNeed: AccessibilityNeed.VISUAL,
+        accessibilityNeeds: [AccessibilityNeed.VISUAL],
       },
       status: EnrollmentStatus.ACTIVE,
       enrolledAt: ENROLLED_AT,
@@ -276,7 +276,7 @@ describe("enrollment response mapper", () => {
       attendanceRate: null,
     });
     expect(hidden.student.phone).toBeNull();
-    expect(hidden.student.accessibilityNeed).toBeNull();
+    expect(hidden.student.accessibilityNeeds).toBeNull();
     expect(hidden.attendanceRate).toBeNull();
   });
 });

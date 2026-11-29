@@ -74,7 +74,7 @@ function buildProfile(
     howFoundUs: "Indicação de uma amiga",
     emergencyContactName: "Ana Santos",
     emergencyContactPhone: "43988887777",
-    accessibilityNeed: AccessibilityNeed.VISUAL,
+    accessibilityNeeds: [AccessibilityNeed.VISUAL],
     supportResource: "Fonte ampliada",
     classNeeds: "Sentar perto do projetor",
     createdById: ACTOR_ID,
@@ -209,7 +209,8 @@ describe("StudentsService", () => {
       howFoundUs: "Indicação de uma amiga",
       emergencyContactName: "Ana Santos",
       emergencyContactPhone: "43988887777",
-      accessibilityNeed: AccessibilityNeed.VISUAL,
+      // Sent out of the order of the enum: it is stored and answered in that order.
+      accessibilityNeeds: [AccessibilityNeed.COGNITIVE, AccessibilityNeed.VISUAL],
       supportResource: "Fonte ampliada",
       classNeeds: "Sentar perto do projetor",
     };
@@ -235,12 +236,16 @@ describe("StudentsService", () => {
           hasComputer: false,
           emergencyContactName: "Ana Santos",
           emergencyContactPhone: "43988887777",
-          accessibilityNeed: AccessibilityNeed.VISUAL,
+          accessibilityNeeds: [AccessibilityNeed.VISUAL, AccessibilityNeed.COGNITIVE],
         }),
       );
       expect(manager.save).toHaveBeenCalledTimes(2);
 
       expect(result.id).toBe(STUDENT_ID);
+      expect(result.accessibilityNeeds).toEqual([
+        AccessibilityNeed.VISUAL,
+        AccessibilityNeed.COGNITIVE,
+      ]);
       expect(result.createdById).toBe(ACTOR_ID);
       expect(result.archivedAt).toBeNull();
       // Explicit projection: nothing outside StudentResponseDto leaks.
@@ -257,7 +262,7 @@ describe("StudentsService", () => {
       expect(border.age).toBe(67);
     });
 
-    it("defaults accessibilityNeed to none", async () => {
+    it("defaults accessibilityNeeds to the empty list", async () => {
       const result = await service.create(
         { name: "João Souza", birthDate: "1950-01-31" },
         ACTOR_ID,
@@ -267,13 +272,13 @@ describe("StudentsService", () => {
         2,
         StudentProfile,
         expect.objectContaining({
-          accessibilityNeed: AccessibilityNeed.NONE,
+          accessibilityNeeds: [],
           education: null,
           hasSmartphone: null,
           emergencyContactPhone: null,
         }),
       );
-      expect(result.accessibilityNeed).toBe(AccessibilityNeed.NONE);
+      expect(result.accessibilityNeeds).toEqual([]);
       expect(result.email).toBeNull();
       expect(result.phone).toBeNull();
     });
@@ -396,7 +401,7 @@ describe("StudentsService", () => {
       expect(result.birthDate).toBe("1958-04-12");
       expect(result.email).toBe("maria.santos@example.com");
       expect(result.supportResource).toBe("Fonte ampliada");
-      expect(result.accessibilityNeed).toBe(AccessibilityNeed.VISUAL);
+      expect(result.accessibilityNeeds).toEqual([AccessibilityNeed.VISUAL]);
       expect(result.age).toBe(68);
       expect(manager.save).toHaveBeenCalledTimes(2);
     });
@@ -417,7 +422,7 @@ describe("StudentsService", () => {
           email: "novo@example.com",
           phone: "43911112222",
           emergencyContactPhone: "43977776666",
-          accessibilityNeed: AccessibilityNeed.HEARING,
+          accessibilityNeeds: [AccessibilityNeed.HEARING],
           supportResource: "Legenda nos videos",
         },
         ACTOR_ID,
@@ -440,11 +445,27 @@ describe("StudentsService", () => {
           "phone",
           "education",
           "emergencyContactPhone",
-          "accessibilityNeed",
+          "accessibilityNeeds",
           "supportResource",
         ],
       });
       expectNoSensitiveValue(JSON.stringify(event));
+    });
+
+    it("replaces the list of accessibilityNeeds, in the order of the enum, and clears it with []", async () => {
+      const replaced = await service.update(
+        STUDENT_ID,
+        { accessibilityNeeds: [AccessibilityNeed.OTHER, AccessibilityNeed.HEARING] },
+        ACTOR_ID,
+      );
+      expect(replaced.accessibilityNeeds).toEqual([
+        AccessibilityNeed.HEARING,
+        AccessibilityNeed.OTHER,
+      ]);
+      expect(emittedEvents()[0].after).toEqual({ changedFields: ["accessibilityNeeds"] });
+
+      const cleared = await service.update(STUDENT_ID, { accessibilityNeeds: [] }, ACTOR_ID);
+      expect(cleared.accessibilityNeeds).toEqual([]);
     });
 
     it("is a no-op without event when nothing changed", async () => {
@@ -454,6 +475,8 @@ describe("StudentsService", () => {
           name: "Maria Silva Santos",
           phone: "43999990000",
           classNeeds: "Sentar perto do projetor",
+          // The same list, compared by value and not by reference.
+          accessibilityNeeds: [AccessibilityNeed.VISUAL],
         },
         ACTOR_ID,
       );
@@ -820,7 +843,7 @@ describe("StudentsService", () => {
         hasComputer: false,
         howFoundUs: "Indicação de uma amiga",
         emergencyContact: { name: "Ana Santos", phone: "43988887777" },
-        accessibilityNeed: AccessibilityNeed.VISUAL,
+        accessibilityNeeds: [AccessibilityNeed.VISUAL],
         supportResource: "Fonte ampliada",
         classNeeds: "Sentar perto do projetor",
         createdAt: CREATED_AT,
@@ -980,7 +1003,7 @@ describe("StudentsService", () => {
             phone: "43999990000",
             emergencyContactName: "Ana Santos",
             emergencyContactPhone: "43988887777",
-            accessibilityNeed: AccessibilityNeed.VISUAL,
+            accessibilityNeeds: [AccessibilityNeed.VISUAL],
             supportResource: "Fonte ampliada",
             classNeeds: "Sentar perto do projetor",
           },
@@ -988,7 +1011,7 @@ describe("StudentsService", () => {
         );
         await service.update(
           STUDENT_ID,
-          { phone: "43911112222", accessibilityNeed: AccessibilityNeed.HEARING },
+          { phone: "43911112222", accessibilityNeeds: [AccessibilityNeed.HEARING] },
           ACTOR_ID,
         );
         await service.archive(STUDENT_ID, { reason: "Mudou de cidade." }, ACTOR_ID);
