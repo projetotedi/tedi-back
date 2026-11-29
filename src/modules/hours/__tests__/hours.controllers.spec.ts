@@ -326,7 +326,10 @@ describe("hours controllers", () => {
 
     it("answers the export as a StreamableFile of text/csv with the file name in Content-Disposition", async () => {
       const stream = Readable.from(["a"]);
-      exportService.exportCsv.mockResolvedValue({ fileName: "hours_2026-03-01_end.csv", stream });
+      exportService.exportCsv.mockResolvedValue({
+        fileName: "planilha_de_horas_membros_2026-03-01_end.csv",
+        stream,
+      });
       const query = { from: "2026-03-01" };
 
       const file = await controller.exportHours(query, ACTOR);
@@ -336,7 +339,7 @@ describe("hours controllers", () => {
       expect(file.getStream()).toBe(stream);
       expect(file.getHeaders()).toEqual({
         type: "text/csv; charset=utf-8",
-        disposition: 'attachment; filename="hours_2026-03-01_end.csv"',
+        disposition: 'attachment; filename="planilha_de_horas_membros_2026-03-01_end.csv"',
         length: undefined,
       });
       expect(file.errorHandler).toBe(abortExportResponse);

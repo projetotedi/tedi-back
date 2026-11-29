@@ -250,7 +250,7 @@ describe("HoursExportService", () => {
   it("names the file after the period", async () => {
     const file = await service.exportCsv(COORDINATOR, { from: "2026-03-01", to: "2026-03-31" });
 
-    expect(file.fileName).toBe("hours_2026-03-01_2026-03-31.csv");
+    expect(file.fileName).toBe("planilha_de_horas_membros_2026-03-01_2026-03-31.csv");
   });
 
   it("fails the stream when a batch fails, after the header", async () => {

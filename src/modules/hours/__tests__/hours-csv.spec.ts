@@ -87,7 +87,6 @@ describe("hours csv", () => {
       "Origem",
       "Observação da revisão",
       "Revisado em",
-      "ID do lançamento",
     ]);
 
     const codes: string[] = [
@@ -196,11 +195,12 @@ describe("hours csv", () => {
       "Lançado pelo membro",
       "Duas horas.",
       "12/03/2026 10:00",
-      ENTRY_ID,
     ]);
     expect(values).toHaveLength(HOURS_CSV_HEADER.length);
     expect(values).not.toContain("Nota pessoal que não sai.");
+    // No id in the file: neither the one of the person nor the one of the entry.
     expect(values).not.toContain(PERSON_ID);
+    expect(values).not.toContain(ENTRY_ID);
   });
 
   it("leaves name and department empty when the member is not found or has no department, and nulls of a pending entry empty", () => {
@@ -224,7 +224,6 @@ describe("hours csv", () => {
       "Lançado pelo membro",
       null,
       null,
-      ENTRY_ID,
     ]);
     expect(
       toHoursCsvValues(pending, { id: PERSON_ID, name: "Carla", department: null }).slice(0, 2),
@@ -244,13 +243,17 @@ describe("hours csv", () => {
     expect([values[2], values[7], values[8]]).toEqual(["mentoring", "archived", "import"]);
   });
 
-  it("names the file hours_<from>_<to>.csv, with start and end for open ends", () => {
+  it("names the file planilha_de_horas_membros_<from>_<to>.csv, with start and end for open ends", () => {
     expect(hoursExportFileName({ from: "2026-03-01", to: "2026-03-31" })).toBe(
-      "hours_2026-03-01_2026-03-31.csv",
+      "planilha_de_horas_membros_2026-03-01_2026-03-31.csv",
     );
-    expect(hoursExportFileName({ from: "2026-03-01" })).toBe("hours_2026-03-01_end.csv");
-    expect(hoursExportFileName({ to: "2026-03-31" })).toBe("hours_start_2026-03-31.csv");
-    expect(hoursExportFileName({})).toBe("hours_start_end.csv");
+    expect(hoursExportFileName({ from: "2026-03-01" })).toBe(
+      "planilha_de_horas_membros_2026-03-01_end.csv",
+    );
+    expect(hoursExportFileName({ to: "2026-03-31" })).toBe(
+      "planilha_de_horas_membros_start_2026-03-31.csv",
+    );
+    expect(hoursExportFileName({})).toBe("planilha_de_horas_membros_start_end.csv");
   });
 
   it("starts the file with the byte order mark, the bytes EF BB BF in UTF-8", () => {
