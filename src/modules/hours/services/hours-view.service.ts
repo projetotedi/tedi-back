@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { DataSource, SelectQueryBuilder } from "typeorm";
 import { LessonsService } from "@modules/lessons/services/lessons.service";
 import { MemberRefDto } from "@modules/people/dto/member-ref.response.dto";
@@ -43,6 +43,7 @@ import {
   toMemberHourEntry,
 } from "./hours-view.mappers";
 import { applyPeriod, assertValidPeriod } from "./hours.service";
+import { PLANNING_CAP_MINUTES, PlanningCapMinutes } from "./planning-cap";
 
 /** The period as the summary echoes it: null for an open end. */
 function periodOf(query: HoursPeriodQueryDto): { from: string | null; to: string | null } {
@@ -69,6 +70,7 @@ export class HoursViewService {
     private readonly permissions: PermissionPolicy,
     private readonly notes: HourCategoryNotesService,
     private readonly lessons: LessonsService,
+    @Inject(PLANNING_CAP_MINUTES) private readonly planningCapMinutes: PlanningCapMinutes,
   ) {}
 
   /**
@@ -137,7 +139,8 @@ export class HoursViewService {
    * without a member profile opens here too. 400 INVALID_PERIOD before anything.
    *
    * With a category, the totals and the statement only take its entries; the observations of every
-   * category still come (they are not entries).
+   * category still come (they are not entries). `planningCapMinutes` is the monthly cap of planning
+   * (PLANNING_CAP_MINUTES, GUS-200), the same whatever the period and the category.
    */
   async getMemberHours(
     requestedPersonId: string,
@@ -172,6 +175,7 @@ export class HoursViewService {
     return {
       member,
       summary,
+      planningCapMinutes: this.planningCapMinutes,
       entries: {
         data: entries.map((entry) => toHourEntryResponse(entry, cancelled)),
         total,
