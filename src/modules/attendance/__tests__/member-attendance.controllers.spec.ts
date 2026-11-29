@@ -7,8 +7,11 @@ import { Role } from "@shared/enums/role.enum";
 import { Permission } from "@shared/permissions/permission.enum";
 import { PERMISSION_KEY } from "@shared/permissions/require-permission.decorator";
 import { LessonMemberAttendanceController } from "../controllers/lesson-member-attendance.controller";
+import { MemberAttendanceRecordsController } from "../controllers/member-attendance-records.controller";
 import { MemberAttendanceController } from "../controllers/member-attendance.controller";
+import { AbsenceJustificationReason } from "../enums/absence-justification-reason.enum";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
+import { MemberAbsenceJustificationService } from "../services/member-absence-justification.service";
 import { MemberAttendanceHistoryService } from "../services/member-attendance-history.service";
 import { MemberAttendanceService } from "../services/member-attendance.service";
 
@@ -41,6 +44,7 @@ describe("the controllers of the attendance", () => {
       [LessonMemberAttendanceController, "listMemberAttendance", "LESSON_NOT_FOUND"],
       [LessonMemberAttendanceController, "confirmMemberAttendance", "LESSON_NOT_FOUND"],
       [MemberAttendanceController, "getMemberAttendanceHistory", "MEMBER_NOT_FOUND"],
+      [MemberAttendanceRecordsController, "justifyMemberAbsence", "MEMBER_ATTENDANCE_NOT_FOUND"],
     ] as const) {
       const failure = await Promise.resolve(
         pipeOfId(controller, name).transform("not-a-uuid", metadata),
@@ -77,6 +81,30 @@ describe("the controllers of the attendance", () => {
     expect(Reflect.getMetadata(PERMISSION_KEY, handler)).toBe(Permission.MEMBERS_VIEW);
     expect(Reflect.getMetadata(ROLES_KEY, handler)).toBeUndefined();
     expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(RequestMethod.GET);
+  });
+
+  it("requires attendance.correct on PATCH member-attendance/:id/justify (GUS-200)", () => {
+    const handler = handlerOf(MemberAttendanceRecordsController.prototype, "justifyMemberAbsence");
+
+    expect(Reflect.getMetadata(PATH_METADATA, MemberAttendanceRecordsController)).toBe(
+      "member-attendance",
+    );
+    expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe(":id/justify");
+    expect(Reflect.getMetadata(PERMISSION_KEY, handler)).toBe(Permission.ATTENDANCE_CORRECT);
+    expect(Reflect.getMetadata(ROLES_KEY, handler)).toBeUndefined();
+    expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(RequestMethod.PATCH);
+  });
+
+  it("hands the id, the body and the actor of justifyMemberAbsence to the service unchanged (GUS-200)", async () => {
+    const service = { justify: jest.fn().mockResolvedValue(["after"]) };
+    const controller = new MemberAttendanceRecordsController(
+      service as unknown as MemberAbsenceJustificationService,
+    );
+    const id = "01999a3e-7c1b-7000-8000-0000000000D1";
+    const body = { reason: AbsenceJustificationReason.OTHER, note: "Viagem a trabalho." };
+
+    expect(await controller.justifyMemberAbsence(id, body, ACTOR)).toEqual(["after"]);
+    expect(service.justify).toHaveBeenCalledWith(id, body, ACTOR);
   });
 
   it("hands the id, the body and the actor to the services unchanged", async () => {

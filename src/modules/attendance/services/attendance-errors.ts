@@ -172,6 +172,40 @@ export function studentAttendanceStatusUnchanged(): HttpException {
   );
 }
 
+/**
+ * 404 for `/member-attendance/:id`, shared by the pipe of the id of the route and by the service:
+ * an unknown, malformed or removed attendance of a member (GUS-200).
+ */
+export function memberAttendanceNotFound(): HttpException {
+  return new HttpException(
+    { error: "MEMBER_ATTENDANCE_NOT_FOUND", message: "Member attendance not found." },
+    404,
+  );
+}
+
+/** 409: only an absence of a member is justified; a presence is corrected instead (GUS-200). */
+export function memberAttendanceNotAbsent(): HttpException {
+  return new HttpException(
+    { error: "MEMBER_ATTENDANCE_NOT_ABSENT", message: "Only an absence can be justified." },
+    409,
+  );
+}
+
+/**
+ * 403: nobody justifies her own absence (GUS-200), the extension of "nobody confirms her own
+ * attendance" (RN-28). The same code, which the front already translates; no `details`, it is about
+ * who asks.
+ */
+export function selfAbsenceJustificationNotAllowed(): HttpException {
+  return new HttpException(
+    {
+      error: "SELF_ATTENDANCE_NOT_ALLOWED",
+      message: "You cannot justify your own absence.",
+    },
+    403,
+  );
+}
+
 /** 409: archived classes are read-only (RN-27), their roll calls included. */
 export function classArchived(): HttpException {
   return new HttpException(

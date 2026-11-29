@@ -1,6 +1,5 @@
 import { ConfirmedStaffCount, toLessonCoverage } from "@modules/lessons/services/lesson-coverage";
 import { LessonAgendaRef } from "@modules/lessons/services/lesson-listing.service";
-import { LessonSummary } from "@modules/lessons/services/lessons.service";
 import { PersonRefDto } from "@modules/people/dto/person-ref.response.dto";
 import { AssignmentLessonResponseDto } from "../dto/assignment-lesson.response.dto";
 import { LessonAssignmentResponseDto } from "../dto/lesson-assignment.response.dto";
@@ -64,12 +63,14 @@ export function toLessonAssignmentResponse(
 
 /**
  * The item of the list of a member: the lesson she is assigned to (what says which one it is and
- * when) and what she does in it, with the status as of `today` (`statusAsOf`, GUS-179) and why the
- * system ended it. Nothing of her class or course, and no note.
+ * when, and its class, GUS-200) and what she does in it, with the status as of `today`
+ * (`statusAsOf`, GUS-179) and why the system ended it. Nothing of the course, and no note. The lesson
+ * is built field by field, not with `toAssignmentLesson`: the position in the sequence and the place
+ * are not in the schema of this list.
  */
 export function toMemberAssignmentResponse(
   assignment: LessonAssignment,
-  lesson: LessonSummary,
+  lesson: LessonAgendaRef,
   today: string,
 ): MemberAssignmentResponseDto {
   return {
@@ -81,6 +82,7 @@ export function toMemberAssignmentResponse(
       startTime: lesson.startTime,
       endTime: lesson.endTime,
       status: lesson.status,
+      class: { id: lesson.class.id, code: lesson.class.code, name: lesson.class.name },
     },
     role: assignment.role,
     status: statusAsOf(assignment, lesson, today),

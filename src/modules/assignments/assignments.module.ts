@@ -16,14 +16,16 @@ import { AssignmentsService } from "./services/assignments.service";
 import { ConfirmedStaffService } from "./services/confirmed-staff.service";
 import { LessonCancellationHandlerService } from "./services/lesson-cancellation-handler.service";
 import { LessonStaffCounterService } from "./services/lesson-staff-counter.service";
+import { MemberScheduleConflictsService } from "./services/member-schedule-conflicts.service";
 import { MyAssignmentsService } from "./services/my-assignments.service";
 
 @Module({
   // As docs/ARCHITECTURE.md section 3 draws it (lessons <- assignments, people <- assignments):
   // - LessonsModule: the lesson an assignment is made for (LessonsService.getLessonSummary and
   //   findLessonSummaries), the registry where the counter of the confirmed staff plugs in
-  //   (LessonCoverageRegistry) and, for the applications (GUS-160), the agenda with the class of each
-  //   lesson (LessonListingService.findAgendaBetween and findAgendaByIds). Whether the class of the
+  //   (LessonCoverageRegistry) and, for the applications (GUS-160) and the list of a member
+  //   (GUS-200), the agenda with the class of each lesson (LessonListingService.findAgendaBetween and
+  //   findAgendaByIds). Whether the class of the
   //   lesson is active comes through it too (GUS-178): getLessonWithClassActivity for the two writes
   //   that create, and `classActive` on the agenda. For the cancellation of a lesson (GUS-179), the
   //   registry where what ends its assignments plugs in (LessonCancellationRegistry). The arrow is
@@ -59,11 +61,14 @@ import { MyAssignmentsService } from "./services/my-assignments.service";
     LessonStaffCounterService,
     LessonCancellationHandlerService,
     ConfirmedStaffService,
+    MemberScheduleConflictsService,
     Clock,
   ],
   // The attendance reads the confirmed assignments of a lesson (ConfirmedStaffService): the members
   // whose attendance is signed (GUS-168), and the confirmed teacher and monitors who take the roll
-  // call of the students, the scope `allocated` of attendance.takeStudents (GUS-166).
-  exports: [ConfirmedStaffService],
+  // call of the students, the scope `allocated` of attendance.takeStudents (GUS-166). It also reads
+  // how many confirmed assignments of a member overlap in time, for the totals of her history
+  // (MemberScheduleConflictsService, GUS-200): the rule lives with the owner of the assignments.
+  exports: [ConfirmedStaffService, MemberScheduleConflictsService],
 })
 export class AssignmentsModule {}

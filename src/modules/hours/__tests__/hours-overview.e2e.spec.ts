@@ -129,6 +129,7 @@ interface Overview {
 interface MemberHours {
   member: MemberRef;
   summary: Summary;
+  planningCapMinutes: number | null;
   entries: { data: HourEntryBody[]; total: number; page: number; limit: number };
 }
 
@@ -984,6 +985,43 @@ describe("hours views (e2e)", () => {
         validatedMinutes: 120,
         reviewNote: JUSTIFICATION,
       });
+    });
+
+    it("GET /members/:id/hours answers planningCapMinutes 1200, whatever the period and the category (GUS-200)", async () => {
+      await logOwn(memberTech, { declaredMinutes: 90, date: "2026-03-10" });
+
+      const queries: Array<Record<string, string>> = [
+        {},
+        MARCH,
+        { ...MARCH, category: "planning" },
+        { category: "event" },
+      ];
+      for (const query of queries) {
+        const hours = await memberHoursBody(coordinator, memberTech.id, query);
+
+        expect(hours.planningCapMinutes).toBe(1200);
+      }
+      const withoutEntries = await memberHoursBody(coordinator, memberTech2.id, MARCH);
+      expect(withoutEntries.planningCapMinutes).toBe(1200);
+    });
+
+    it("GET /hours/overview and GET /me/hours/summary have no planningCapMinutes (GUS-200)", async () => {
+      await logOwn(memberTech, { declaredMinutes: 90, date: "2026-03-10" });
+
+      const overview = await overviewOf(coordinator, MARCH).expect(200);
+      expect(overview.body).not.toHaveProperty("planningCapMinutes");
+      expect(overview.body.summary).not.toHaveProperty("planningCapMinutes");
+
+      const mine = await request(app.getHttpServer())
+        .get("/me/hours/summary")
+        .query(MARCH)
+        .set("Cookie", memberTech.cookie)
+        .expect(200);
+      expect(mine.body).not.toHaveProperty("planningCapMinutes");
+      expect(mine.body.bankMinutes).toEqual(expect.any(Number));
+
+      const member = await memberHoursBody(coordinator, memberTech.id, MARCH);
+      expect(member.summary).not.toHaveProperty("planningCapMinutes");
     });
 
     it("lets a director read a member of her department and answers 403 FORBIDDEN_SCOPE for another department", async () => {

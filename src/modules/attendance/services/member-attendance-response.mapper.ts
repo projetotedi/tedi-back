@@ -4,6 +4,7 @@ import { PersonRefDto } from "@modules/people/dto/person-ref.response.dto";
 import { AuthUser } from "@shared/decorators/auth-user.type";
 import { Permission } from "@shared/permissions/permission.enum";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
+import { AbsenceJustificationResponseDto } from "../dto/absence-justification.response.dto";
 import { MemberAttendanceCorrectionResponseDto } from "../dto/member-attendance-correction.response.dto";
 import { MemberAttendanceHistoryItemResponseDto } from "../dto/member-attendance-history-item.response.dto";
 import { MemberAttendanceResponseDto } from "../dto/member-attendance.response.dto";
@@ -11,10 +12,12 @@ import { MemberAttendanceCorrection } from "../entities/member-attendance-correc
 import { MemberAttendance } from "../entities/member-attendance.entity";
 
 /**
- * Whether the caller sees the reasons of the corrections (free text that may carry health data,
- * RNF-13). It is the decision of the policy for the caller, made once per request, and it has no
- * default on purpose: every caller decides. A reason that is hidden answers null, which is also what
- * a correction without a reason answers.
+ * Whether the caller sees the reasons of the corrections and the justification of an absence (free
+ * text and a reason that may carry health data, RNF-13; the justification since GUS-200). It is the
+ * decision of the policy for the caller, made once per request, and it has no default on purpose:
+ * every caller decides. A reason that is hidden answers null, which is also what a correction without
+ * a reason answers; a hidden justification answers null, and `justified` still tells whether there is
+ * one.
  */
 export interface ReasonVisibility {
   canSeeReasons: boolean;
@@ -37,6 +40,28 @@ function personRefOf(
 ): PersonRefDto | null {
   const person = peopleById.get(personId);
   return person === undefined ? null : { id: person.id, name: person.name };
+}
+
+/**
+ * The justification of the row, or null when it has none. Reason, who and when come together (the
+ * CHECK of the table), so a reason without the author or the instant is a broken database and throws.
+ */
+function justificationOf(
+  row: MemberAttendance,
+  peopleById: ReadonlyMap<string, PersonRefDto>,
+): AbsenceJustificationResponseDto | null {
+  if (row.justificationReason === null) return null;
+  if (row.justifiedById === null || row.justifiedAt === null) {
+    throw new Error(
+      `The justification of the member attendance ${row.id} has no author or instant.`,
+    );
+  }
+  return {
+    reason: row.justificationReason,
+    note: row.justificationNote,
+    justifiedBy: personRefOf(peopleById, row.justifiedById),
+    justifiedAt: row.justifiedAt,
+  };
 }
 
 function toMemberAttendanceCorrectionResponse(
@@ -71,7 +96,8 @@ export function correctionsByAttendanceOf(
  * A confirmed assignment of a lesson with the attendance of its member, field by field: `row` is
  * the attendance of the PERSON in the lesson (null while not signed), whatever assignment signed it,
  * and `corrections` are the ones of that row, the oldest first (always empty for an unsigned one).
- * The reasons go out only when `canSeeReasons`.
+ * The reasons and the justification go out only when `canSeeReasons`; `justified` always does, so
+ * the list never says "not justified" by hiding it.
  */
 export function toMemberAttendanceResponse(
   assignment: ConfirmedAssignment,
@@ -82,12 +108,16 @@ export function toMemberAttendanceResponse(
 ): MemberAttendanceResponseDto {
   return {
     assignmentId: assignment.id,
+    attendanceId: row === null ? null : row.id,
     person: personRefOf(peopleById, assignment.personId),
     role: assignment.role,
     status: row === null ? null : row.status,
     confirmedBy: row === null ? null : personRefOf(peopleById, row.confirmedById),
     confirmedAt: row === null ? null : row.confirmedAt,
     hourEntryId: row === null ? null : row.hourEntryId,
+    justified: row !== null && row.justificationReason !== null,
+    justification:
+      row !== null && visibility.canSeeReasons ? justificationOf(row, peopleById) : null,
     corrections:
       row === null
         ? []
@@ -98,9 +128,10 @@ export function toMemberAttendanceResponse(
 }
 
 /**
- * An item of the history of a member: the lesson (what says which one it is and when), the status,
- * when it was signed and the corrections of the row, the oldest first. Nothing of the class, of who
- * signed or of the hours. The reasons go out only when `canSeeReasons`.
+ * An item of the history of a member: the id of the row, the lesson (what says which one it is and
+ * when), the status, when it was signed, whether the absence is justified and the corrections of the
+ * row, the oldest first. Nothing of the class, of who signed or of the hours. The reasons and the
+ * justification go out only when `canSeeReasons`.
  */
 export function toMemberAttendanceHistoryItem(
   row: MemberAttendance,
@@ -110,6 +141,7 @@ export function toMemberAttendanceHistoryItem(
   visibility: ReasonVisibility,
 ): MemberAttendanceHistoryItemResponseDto {
   return {
+    attendanceId: row.id,
     lesson: {
       id: lesson.id,
       title: lesson.title,
@@ -119,6 +151,8 @@ export function toMemberAttendanceHistoryItem(
     },
     status: row.status,
     confirmedAt: row.confirmedAt,
+    justified: row.justificationReason !== null,
+    justification: visibility.canSeeReasons ? justificationOf(row, peopleById) : null,
     corrections: corrections.map((correction) =>
       toMemberAttendanceCorrectionResponse(correction, peopleById, visibility),
     ),

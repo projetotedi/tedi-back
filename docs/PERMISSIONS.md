@@ -69,7 +69,7 @@ Fonte única: `src/shared/permissions/permission-matrix.ts`. O `GET /auth/me` de
 | -- | -- | -- | -- | -- |
 | `attendance.takeStudents` | Fazer a chamada de alunos e justificar falta | alocado | ✅ | ✅ |
 | `attendance.confirmMember` | Confirmar presença de monitores e professores (gera horas) | professor da aula, nunca a própria | ✅, nunca a própria | ✅, nunca a própria |
-| `attendance.correct` | Corrigir presença já registrada | ❌ | ✅ | ✅ |
+| `attendance.correct` | Corrigir presença já registrada e justificar falta de membro | ❌ | ✅ | ✅ |
 
 ## Alunos
 

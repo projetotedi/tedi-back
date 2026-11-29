@@ -3,14 +3,24 @@ import {
   MEMBER_ATTENDANCE_STATUS_DESCRIPTION,
   MemberAttendanceStatus,
 } from "../enums/member-attendance-status.enum";
+import { AbsenceJustificationResponseDto } from "./absence-justification.response.dto";
 import { AttendanceLessonRefResponseDto } from "./attendance-lesson-ref.response.dto";
 import { MemberAttendanceCorrectionResponseDto } from "./member-attendance-correction.response.dto";
 
 /**
- * One signed attendance of a member: the lesson, present or absent, when it was signed and the
- * corrections of it.
+ * One signed attendance of a member: the lesson, present or absent, when it was signed, whether the
+ * absence is justified and the corrections of it.
  */
 export class MemberAttendanceHistoryItemResponseDto {
+  @ApiProperty({
+    type: String,
+    format: "uuid",
+    example: "01952ef7-0000-7000-8000-000000000016",
+    description:
+      "The id of the attendance, the one PATCH /member-attendance/:id/justify takes (GUS-200).",
+  })
+  attendanceId!: string;
+
   @ApiProperty({ type: () => AttendanceLessonRefResponseDto })
   lesson!: AttendanceLessonRefResponseDto;
 
@@ -29,6 +39,22 @@ export class MemberAttendanceHistoryItemResponseDto {
     description: "When it was signed the last time (the first signature or a correction).",
   })
   confirmedAt!: Date;
+
+  @ApiProperty({
+    type: Boolean,
+    example: false,
+    description:
+      "Whether the absence is justified (GUS-200). False for a presence. Always told, also to whoever does not see the justification itself.",
+  })
+  justified!: boolean;
+
+  @ApiProperty({
+    type: () => AbsenceJustificationResponseDto,
+    nullable: true,
+    description:
+      "Null when not justified, or when the caller cannot correct attendance (it may carry health data): read justified.",
+  })
+  justification!: AbsenceJustificationResponseDto | null;
 
   @ApiProperty({
     type: () => MemberAttendanceCorrectionResponseDto,

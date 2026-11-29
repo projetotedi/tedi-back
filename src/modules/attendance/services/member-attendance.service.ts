@@ -36,6 +36,7 @@ import {
   lessonInFuture,
   lessonNotFound,
 } from "./attendance-errors";
+import { memberAttendanceLockKey } from "./member-attendance-lock";
 import {
   correctionsByAttendanceOf,
   ReasonVisibility,
@@ -43,7 +44,8 @@ import {
   toMemberAttendanceResponse,
 } from "./member-attendance-response.mapper";
 
-const ATTENDANCE_TARGET_TYPE = "member_attendance";
+/** The `targetType` of every audit event of the attendance of a member: the PUT and the justification. */
+export const MEMBER_ATTENDANCE_TARGET_TYPE = "member_attendance";
 
 /**
  * An entry of the body, with the id in lower case: the pipe of the DTO accepts upper case. `reason`
@@ -87,11 +89,6 @@ interface CheckedBatch {
   lesson: LessonSummary;
   changes: Change[];
   corrections: Correction[];
-}
-
-/** The key of the advisory lock that serializes every writer of the attendance of one lesson. */
-function attendanceLockKey(lessonId: string): string {
-  return `attendance.members:${lessonId}`;
 }
 
 /** The position of an entry of the body, as the field of `details`. */
@@ -176,7 +173,7 @@ function auditEventOf(
   const event = new AuditableActionEvent();
   event.actorId = actorId;
   event.action = action;
-  event.targetType = ATTENDANCE_TARGET_TYPE;
+  event.targetType = MEMBER_ATTENDANCE_TARGET_TYPE;
   event.targetId = targetId;
   event.before = before;
   event.after = after;
@@ -210,9 +207,11 @@ function confirmedAuditOf(
 
 /**
  * MEMBER_ATTENDANCE_CORRECTED of a correction: the signature as it was and as it is now, each with
- * the assignment it was signed through (a member assigned again changes it), and the id of the
- * correction recorded in `member_attendance_corrections`. Never its reason, nor whether there was
- * one: the reason is free text that may carry health data (RNF-13).
+ * the assignment it was signed through (a member assigned again changes it), whether the absence was
+ * justified before and after (a correction to present clears the justification, GUS-200; one to
+ * absent comes from a presence, which never has one), and the id of the correction recorded in
+ * `member_attendance_corrections`. Never its reason, nor whether there was one, nor the reason or the
+ * note of the justification: they are free text and reasons that may carry health data (RNF-13).
  */
 function correctedAuditOf(
   change: RecordedCorrection,
@@ -231,6 +230,7 @@ function correctedAuditOf(
       confirmedAt: row.confirmedAt,
       hourEntryId: row.hourEntryId,
       assignmentId: row.assignmentId,
+      justified: row.justificationReason !== null,
     },
     {
       status: entry.status,
@@ -238,6 +238,7 @@ function correctedAuditOf(
       confirmedAt: now,
       hourEntryId: change.hourEntryId,
       assignmentId: entry.assignment.id,
+      justified: false,
       correctionId,
     },
     now,
@@ -270,9 +271,10 @@ export class MemberAttendanceService {
 
   /**
    * `GET /lessons/:id/attendance/members`: the confirmed assignments of the lesson, the teacher
-   * first, each with the attendance of its member, who signed it, the hour entry and the corrections
-   * of the attendance. The reason of a correction is shown only to whoever can correct attendance
-   * (`attendance.correct` in any scope), null to the others (GUS-180). 404 LESSON_NOT_FOUND for an id
+   * first, each with the attendance of its member (and its id), who signed it, the hour entry,
+   * whether the absence is justified and the corrections of the attendance. The reason of a
+   * correction and the justification are shown only to whoever can correct attendance
+   * (`attendance.correct` in any scope), null to the others (GUS-180, GUS-200). 404 LESSON_NOT_FOUND for an id
    * that is not a lesson; a cancelled lesson is read the same way. A plain read: no transaction, no
    * lock and no event.
    */
@@ -299,7 +301,9 @@ export class MemberAttendanceService {
    *
    * A correction is also recorded in `member_attendance_corrections` (from, to, who, when) with the
    * optional `reason` of ITS entry, null when it has none (GUS-180). The reason of a first signature
-   * and of a no-op is ignored, with no error, so repeating a PUT of a correction is not a 400.
+   * and of a no-op is ignored, with no error, so repeating a PUT of a correction is not a 400. A
+   * correction to present clears the justification of the absence (GUS-200); one back to absent does
+   * not restore it.
    *
    * Errors, in the order they are answered: 400 DUPLICATE_ASSIGNMENT (an id repeated in any letter
    * case, before the transaction), 404 LESSON_NOT_FOUND, 409 LESSON_CANCELLED, 409 LESSON_IN_FUTURE
@@ -396,7 +400,7 @@ export class MemberAttendanceService {
     if (lesson.date > todayInAppTimeZone(now)) throw lessonInFuture();
 
     await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
-      attendanceLockKey(lesson.id),
+      memberAttendanceLockKey(lesson.id),
     ]);
     const staff = await this.confirmedStaff.findConfirmedAssignments(lesson.id, manager, {
       forShare: true,
@@ -565,7 +569,9 @@ export class MemberAttendanceService {
 
   /**
    * A correction: the new status and its entry (null for an absence), who corrected it, when, and
-   * through which confirmed assignment.
+   * through which confirmed assignment. A correction to present also clears the justification in the
+   * same update: a presence is never justified (`ck_member_attendance_justification_absent`), and a
+   * correction back to absent does not restore it (GUS-200, as S10 of the students).
    */
   private async applyCorrection(
     manager: EntityManager,
@@ -573,6 +579,7 @@ export class MemberAttendanceService {
     actorId: string,
     now: Date,
   ): Promise<void> {
+    const clearsJustification = change.entry.status === MemberAttendanceStatus.PRESENT;
     await manager.update(
       MemberAttendance,
       { id: change.row.id },
@@ -583,6 +590,14 @@ export class MemberAttendanceService {
         confirmedAt: now,
         assignmentId: change.entry.assignment.id,
         updatedAt: now,
+        ...(clearsJustification
+          ? {
+              justificationReason: null,
+              justificationNote: null,
+              justifiedById: null,
+              justifiedAt: null,
+            }
+          : {}),
       },
     );
   }
@@ -618,7 +633,7 @@ export class MemberAttendanceService {
    * The list of a lesson with one query per kind of data however many people it has: the confirmed
    * assignments, their attendance (one `IN`), the corrections of that attendance (one `IN`, the
    * oldest first) and every name in ONE call to `PeopleService.findRefsByIds` (the members, who
-   * signed and who corrected). A lesson without confirmed staff answers [] without reading the
+   * signed, who justified and who corrected). A lesson without confirmed staff answers [] without reading the
    * attendance, and one without signed attendance reads no corrections. The attendance is matched by
    * the person, not by the assignment: a member assigned again keeps the attendance she had, and its
    * corrections.
@@ -641,6 +656,7 @@ export class MemberAttendanceService {
     const people = await this.people.findRefsByIds([
       ...personIds,
       ...rows.map((row) => row.confirmedById),
+      ...rows.flatMap((row) => (row.justifiedById === null ? [] : [row.justifiedById])),
       ...corrections.map((correction) => correction.correctedById),
     ]);
     const peopleById = new Map(people.map((person) => [person.id, person]));

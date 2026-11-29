@@ -75,15 +75,33 @@ interface CorrectionBody {
   correctedAt: string;
 }
 
+interface JustificationBody {
+  reason: string;
+  note: string | null;
+  justifiedBy: { id: string; name: string } | null;
+  justifiedAt: string;
+}
+
 interface MemberAttendanceBody {
   assignmentId: string;
+  attendanceId: string | null;
   person: { id: string; name: string } | null;
   role: string;
   status: string | null;
   confirmedBy: { id: string; name: string } | null;
   confirmedAt: string | null;
   hourEntryId: string | null;
+  justified: boolean;
+  justification: JustificationBody | null;
   corrections: CorrectionBody[];
+}
+
+interface HistoryItemBody {
+  attendanceId: string;
+  lesson: { id: string };
+  status: string;
+  justified: boolean;
+  justification: JustificationBody | null;
 }
 
 interface CorrectionRow {
@@ -356,11 +374,11 @@ describe("member attendance routes (e2e)", () => {
     );
   }
 
-  /** The id of the attendance row of a person in the lesson of the scenery. */
-  async function attendanceIdOf(personId: string): Promise<string> {
+  /** The id of the attendance row of a person in a lesson, the one of the scenery by default. */
+  async function attendanceIdOf(personId: string, forLessonId = lessonId): Promise<string> {
     const rows: Array<{ id: string }> = await dataSource.query(
       `SELECT id FROM member_attendance WHERE lesson_id = $1 AND person_id = $2`,
-      [lessonId, personId],
+      [forLessonId, personId],
     );
     if (rows.length !== 1) throw new Error(`${personId} has ${rows.length} attendance rows.`);
     return rows[0].id;
@@ -778,17 +796,23 @@ describe("member attendance routes (e2e)", () => {
         ]);
         expect(list[0]).toEqual({
           assignmentId: teacherAssignment,
+          attendanceId: null,
           person: { id: teacher.id, name: "Teacher" },
           role: "teacher",
           status: null,
           confirmedBy: null,
           confirmedAt: null,
           hourEntryId: null,
+          justified: false,
+          justification: null,
           corrections: [],
         });
         expect(list[1]).toMatchObject({
+          attendanceId: await attendanceIdOf(monitor.id),
           status: "present",
           confirmedBy: { id: teacher.id },
+          justified: false,
+          justification: null,
           corrections: [],
         });
       }
@@ -827,9 +851,10 @@ describe("member attendance routes (e2e)", () => {
       const res = await getHistory(coordinator, monitor.id).expect(200);
 
       expect(res.body).toEqual({
-        totals: { present: 1, absent: 1 },
+        totals: { present: 1, absent: 1, justifiedAbsences: 0, scheduleConflicts: 0 },
         items: [
           {
+            attendanceId: await attendanceIdOf(monitor.id, laterLesson),
             lesson: {
               id: laterLesson,
               title: "Teclado, mouse e janelas",
@@ -839,9 +864,12 @@ describe("member attendance routes (e2e)", () => {
             },
             status: "absent",
             confirmedAt: expect.any(String),
+            justified: false,
+            justification: null,
             corrections: [],
           },
           {
+            attendanceId: await attendanceIdOf(monitor.id),
             lesson: {
               id: lessonId,
               title: "Teclado, mouse e janelas",
@@ -851,12 +879,128 @@ describe("member attendance routes (e2e)", () => {
             },
             status: "present",
             confirmedAt: expect.any(String),
+            justified: false,
+            justification: null,
             corrections: [],
           },
         ],
       });
       // The director of the department of the member reads it too.
       await getHistory(director, monitor.id).expect(200);
+    });
+
+    /** The day `days` from today in America/Sao_Paulo. */
+    function dayFromToday(days: number): string {
+      return todayInAppTimeZone(new Date(Date.now() + days * 86_400_000));
+    }
+
+    /** A lesson of the class of the scenery on `date`, from `startTime` to `endTime`. */
+    async function lessonAt(
+      date: string,
+      startTime: string,
+      endTime: string,
+      values: Record<string, unknown> = {},
+    ): Promise<string> {
+      const lesson = await insertLesson(dataSource, {
+        classId,
+        createdById: coordinator.id,
+        date,
+        startTime,
+        endTime,
+        ...values,
+      });
+      return lesson.id;
+    }
+
+    /**
+     * The confirmed assignments of the monitor in lessons a week from today: A 14:00-15:30, B
+     * 15:00-16:00 (over A) and C 14:15-14:45 (inside A, and it ends before B starts) are the two
+     * conflicts. What does not count: D 16:00-17:00 (it starts when B ends), E with the times of A
+     * on the next day, two lessons over each other a week ago, a cancelled lesson over A, a pending
+     * and a cancelled assignment over A, and the confirmed assignments of another member over A.
+     */
+    async function monitorWithTwoConflicts(): Promise<void> {
+      const day = dayFromToday(7);
+      for (const [startTime, endTime] of [
+        ["14:00", "15:30"],
+        ["15:00", "16:00"],
+        ["14:15", "14:45"],
+        ["16:00", "17:00"],
+      ]) {
+        await confirmedAssignment(await lessonAt(day, startTime, endTime), monitor, "monitor");
+      }
+      await confirmedAssignment(
+        await lessonAt(dayFromToday(8), "14:00", "15:30"),
+        monitor,
+        "monitor",
+      );
+      for (const [startTime, endTime] of [
+        ["14:00", "15:30"],
+        ["15:00", "16:00"],
+      ]) {
+        await confirmedAssignment(
+          await lessonAt(dayFromToday(-7), startTime, endTime),
+          monitor,
+          "monitor",
+        );
+      }
+      await confirmedAssignment(
+        await lessonAt(day, "14:00", "15:30", { status: "cancelled" }),
+        monitor,
+        "monitor",
+      );
+      await insertAssignment(dataSource, {
+        lessonId: await lessonAt(day, "14:30", "15:30"),
+        personId: monitor.id,
+        createdById: coordinator.id,
+        status: "pending",
+      });
+      await insertAssignment(dataSource, {
+        lessonId: await lessonAt(day, "14:30", "15:30"),
+        personId: monitor.id,
+        createdById: coordinator.id,
+        status: "cancelled",
+        cancelledById: coordinator.id,
+        cancelledAt: new Date(),
+      });
+      for (const [startTime, endTime] of [
+        ["14:00", "15:30"],
+        ["14:30", "15:30"],
+      ]) {
+        await confirmedAssignment(await lessonAt(day, startTime, endTime), otherMonitor, "monitor");
+      }
+    }
+
+    it("CA4: totals.scheduleConflicts counts the overlapping pairs of the confirmed assignments from today on", async () => {
+      await monitorWithTwoConflicts();
+      await putAttendance(teacher, [{ assignmentId: monitorAssignment, status: "present" }]).expect(
+        200,
+      );
+
+      const res = await getHistory(coordinator, monitor.id).expect(200);
+
+      expect(res.body.totals).toEqual({
+        present: 1,
+        absent: 0,
+        justifiedAbsences: 0,
+        scheduleConflicts: 2,
+      });
+      // Not limited to the items: the lessons of the conflicts have no attendance.
+      expect(res.body.items).toHaveLength(1);
+      expect((await getHistory(director, otherMonitor.id).expect(200)).body.totals).toMatchObject({
+        scheduleConflicts: 1,
+      });
+    });
+
+    it("counts the conflicts of a member with no attendance yet", async () => {
+      await monitorWithTwoConflicts();
+
+      const res = await getHistory(coordinator, monitor.id).expect(200);
+
+      expect(res.body).toEqual({
+        totals: { present: 0, absent: 0, justifiedAbsences: 0, scheduleConflicts: 2 },
+        items: [],
+      });
     });
 
     it("GET /members/:id/attendance answers 403 FORBIDDEN to a member, 403 FORBIDDEN_SCOPE to a director of another department and 404 MEMBER_NOT_FOUND before the scope", async () => {
@@ -1181,6 +1325,400 @@ describe("member attendance routes (e2e)", () => {
           ],
         });
       }
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // PATCH /member-attendance/:id/justify (GUS-200)
+  // ---------------------------------------------------------------------------
+
+  describe("PATCH /member-attendance/:id/justify (GUS-200)", () => {
+    const NOTE = "Consulta médica marcada.";
+
+    function justify(actor: Actor, id: string, body: Record<string, unknown>) {
+      return request(app.getHttpServer())
+        .patch(`/member-attendance/${id}/justify`)
+        .set("Cookie", actor.cookie)
+        .send(body);
+    }
+
+    /** The teacher signs the monitor absent; answers the id of the attendance of the monitor. */
+    async function monitorSignedAbsent(): Promise<string> {
+      await putAttendance(teacher, [{ assignmentId: monitorAssignment, status: "absent" }]).expect(
+        200,
+      );
+      return attendanceIdOf(monitor.id);
+    }
+
+    /** The justification columns of the attendance row, as the table has them. */
+    async function justificationColumnsOf(id: string): Promise<Record<string, unknown>> {
+      const rows: Array<Record<string, unknown>> = await dataSource.query(
+        `SELECT status, justification_reason, justification_note, justified_by_id, justified_at,
+                confirmed_by_id
+           FROM member_attendance WHERE id = $1`,
+        [id],
+      );
+      return rows[0];
+    }
+
+    function historyItemOf(body: { items: HistoryItemBody[] }, attendanceId: string) {
+      const item = body.items.find((candidate) => candidate.attendanceId === attendanceId);
+      if (item === undefined)
+        throw new Error(`The attendance ${attendanceId} is not in the history.`);
+      return item;
+    }
+
+    it("CA2: coordination justifies an absence of a monitor; the history counts it in totals.justifiedAbsences and still in absent, and no hour entry is created", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      // Another absence of the monitor, not justified: absent counts both, justifiedAbsences one.
+      const laterLesson = await createLesson({ date: "2026-03-17" });
+      const laterAssignment = await confirmedAssignment(laterLesson, monitor, "monitor");
+      await putAttendance(
+        coordinator,
+        [{ assignmentId: laterAssignment, status: "absent" }],
+        laterLesson,
+      ).expect(200);
+      const events = collectEvents();
+
+      const res = await justify(coordinator, attendanceId, {
+        reason: "health",
+        note: `  ${NOTE}  `,
+      }).expect(200);
+
+      const item = itemOf(res.body as MemberAttendanceBody[], monitorAssignment);
+      expect(item).toMatchObject({
+        attendanceId,
+        status: "absent",
+        hourEntryId: null,
+        confirmedBy: { id: teacher.id, name: "Teacher" },
+        justified: true,
+        justification: {
+          reason: "health",
+          note: NOTE,
+          justifiedBy: { id: coordinator.id, name: "Coordinator" },
+          justifiedAt: expect.any(String),
+        },
+      });
+      expect((res.body as MemberAttendanceBody[]).map((row) => row.assignmentId)).toEqual([
+        teacherAssignment,
+        monitorAssignment,
+        otherMonitorAssignment,
+      ]);
+
+      const stored = await justificationColumnsOf(attendanceId);
+      expect(stored).toMatchObject({
+        status: "absent",
+        justification_reason: "health",
+        justification_note: NOTE,
+        justified_by_id: coordinator.id,
+        confirmed_by_id: teacher.id,
+      });
+      expect((stored.justified_at as Date).toISOString()).toBe(item.justification?.justifiedAt);
+      expect(await entriesOf(lessonId)).toEqual([]);
+      expect(await entriesOf(laterLesson)).toEqual([]);
+
+      const history = (await getHistory(coordinator, monitor.id).expect(200)).body as {
+        totals: Record<string, number>;
+        items: HistoryItemBody[];
+      };
+      expect(history.totals).toEqual({
+        present: 0,
+        absent: 2,
+        justifiedAbsences: 1,
+        scheduleConflicts: 0,
+      });
+      expect(historyItemOf(history, attendanceId)).toMatchObject({
+        status: "absent",
+        justified: true,
+        justification: { reason: "health", note: NOTE },
+      });
+
+      expect(events.map((event) => event.action)).toEqual([
+        AuditableAction.MEMBER_ABSENCE_JUSTIFIED,
+      ]);
+      expect(events[0]).toMatchObject({
+        actorId: coordinator.id,
+        targetType: "member_attendance",
+        targetId: attendanceId,
+        before: { justified: false },
+        after: {
+          justified: true,
+          changedFields: ["justificationReason", "justificationNote"],
+        },
+      });
+      expect(JSON.stringify(events)).not.toContain(NOTE);
+      expect(JSON.stringify(events)).not.toContain("health");
+    });
+
+    it("answers 403 FORBIDDEN to the teacher of the lesson, a member, before the id and the body are read, and writes nothing", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      const events = collectEvents();
+
+      for (const id of [attendanceId, "not-a-uuid"]) {
+        const res = await justify(teacher, id, { reason: "other" }).expect(403);
+
+        expect(res.body).toEqual({ statusCode: 403, error: "FORBIDDEN", message: "Forbidden" });
+      }
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justification_reason: null,
+      });
+      expect(events).toEqual([]);
+    });
+
+    it("answers 403 SELF_ATTENDANCE_NOT_ALLOWED to a coordinator assigned and absent who justifies her own absence, in any letter case of the id", async () => {
+      const coordinatorAssignment = await confirmedAssignment(lessonId, coordinator, "monitor");
+      await putAttendance(director, [
+        { assignmentId: coordinatorAssignment, status: "absent" },
+      ]).expect(200);
+      const attendanceId = await attendanceIdOf(coordinator.id);
+
+      for (const id of [attendanceId, attendanceId.toUpperCase()]) {
+        const res = await justify(coordinator, id, { reason: "health" }).expect(403);
+
+        expect(res.body).toEqual({
+          statusCode: 403,
+          error: "SELF_ATTENDANCE_NOT_ALLOWED",
+          message: "You cannot justify your own absence.",
+        });
+      }
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justification_reason: null,
+      });
+
+      // Somebody else may: the director.
+      await justify(director, attendanceId, { reason: "health" }).expect(200);
+    });
+
+    it("answers 409 MEMBER_ATTENDANCE_NOT_ABSENT for a presence, and 409 LESSON_CANCELLED for an absence of a cancelled lesson", async () => {
+      await putAttendance(teacher, [
+        { assignmentId: monitorAssignment, status: "present" },
+        { assignmentId: otherMonitorAssignment, status: "absent" },
+      ]).expect(200);
+      const presence = await attendanceIdOf(monitor.id);
+      const absence = await attendanceIdOf(otherMonitor.id);
+
+      const notAbsent = await justify(coordinator, presence, { reason: "health" }).expect(409);
+      expect(notAbsent.body).toEqual({
+        statusCode: 409,
+        error: "MEMBER_ATTENDANCE_NOT_ABSENT",
+        message: "Only an absence can be justified.",
+      });
+
+      await request(app.getHttpServer())
+        .patch(`/lessons/${lessonId}/cancel`)
+        .set("Cookie", coordinator.cookie)
+        .send({ reason: "Feriado municipal." })
+        .expect(200);
+      for (const id of [absence, presence]) {
+        const cancelled = await justify(coordinator, id, { reason: "health" }).expect(409);
+        expect(cancelled.body).toEqual({
+          statusCode: 409,
+          error: "LESSON_CANCELLED",
+          message: "Cancelled lessons do not take attendance.",
+        });
+      }
+      expect(await justificationColumnsOf(absence)).toMatchObject({ justification_reason: null });
+    });
+
+    it("answers 404 MEMBER_ATTENDANCE_NOT_FOUND for an unknown and a malformed id", async () => {
+      for (const id of [UNKNOWN_ID, "not-a-uuid"]) {
+        const res = await justify(coordinator, id, { reason: "health" }).expect(404);
+
+        expect(res.body).toEqual({
+          statusCode: 404,
+          error: "MEMBER_ATTENDANCE_NOT_FOUND",
+          message: "Member attendance not found.",
+        });
+      }
+    });
+
+    it("answers 400 VALIDATION_FAILED for an invalid body before the 404 of a malformed id, and 404 for a malformed id with a valid body", async () => {
+      const invalid = await justify(coordinator, "not-a-uuid", {
+        reason: "sick",
+        note: "x".repeat(501),
+      }).expect(400);
+
+      expect(invalid.body).toEqual({
+        statusCode: 400,
+        error: "VALIDATION_FAILED",
+        message: "Bad request.",
+        details: [
+          {
+            field: "reason",
+            message: "reason must be one of the following values: health, other",
+          },
+          {
+            field: "note",
+            message: "note must be shorter than or equal to 500 characters",
+          },
+        ],
+      });
+
+      const valid = await justify(coordinator, "not-a-uuid", { reason: "health" }).expect(404);
+      expect(valid.body).toEqual({
+        statusCode: 404,
+        error: "MEMBER_ATTENDANCE_NOT_FOUND",
+        message: "Member attendance not found.",
+      });
+    });
+
+    it("answers 400 VALIDATION_FAILED with the field for a reason outside the enum, a missing reason and a note of 501 characters, and writes nothing", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      const fieldsOf = (body: { details?: Array<{ field: string }> }): string[] =>
+        (body.details ?? []).map((detail) => detail.field).sort();
+
+      for (const [body, fields] of [
+        [{ reason: "sick" }, ["reason"]],
+        [{ note: NOTE }, ["reason"]],
+        [{ reason: "health", note: "x".repeat(501) }, ["note"]],
+      ] as const) {
+        const res = await justify(coordinator, attendanceId, body).expect(400);
+
+        expect(res.body).toMatchObject({ statusCode: 400, error: "VALIDATION_FAILED" });
+        expect(fieldsOf(res.body as { details?: Array<{ field: string }> })).toEqual(fields);
+      }
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justification_reason: null,
+      });
+    });
+
+    it("the same justification again changes nothing and emits nothing; replacing the note emits changedFields; omitting it clears it", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      await justify(coordinator, attendanceId, { reason: "health", note: NOTE }).expect(200);
+      const firstAt = (await justificationColumnsOf(attendanceId)).justified_at as Date;
+      const events = collectEvents();
+
+      await justify(director, attendanceId, { reason: "health", note: NOTE }).expect(200);
+      expect(events).toEqual([]);
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justified_by_id: coordinator.id,
+        justified_at: firstAt,
+      });
+
+      const replaced = await justify(director, attendanceId, {
+        reason: "health",
+        note: "Exame de rotina.",
+      }).expect(200);
+      expect(itemOf(replaced.body as MemberAttendanceBody[], monitorAssignment)).toMatchObject({
+        justification: {
+          note: "Exame de rotina.",
+          justifiedBy: { id: director.id, name: "Director Tech" },
+        },
+      });
+      expect(events.map((event) => [event.before, event.after.changedFields])).toEqual([
+        [{ justified: true }, ["justificationNote"]],
+      ]);
+
+      await justify(director, attendanceId, { reason: "other" }).expect(200);
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        justification_reason: "other",
+        justification_note: null,
+      });
+      expect(events.at(-1)?.after.changedFields).toEqual([
+        "justificationReason",
+        "justificationNote",
+      ]);
+    });
+
+    it("a correction to present clears the justification, and a correction back to absent does not restore it", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      await justify(coordinator, attendanceId, { reason: "health", note: NOTE }).expect(200);
+      const events = collectEvents();
+
+      const present = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "present" },
+      ]).expect(200);
+      expect(itemOf(present.body as MemberAttendanceBody[], monitorAssignment)).toMatchObject({
+        status: "present",
+        justified: false,
+        justification: null,
+      });
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        status: "present",
+        justification_reason: null,
+        justification_note: null,
+        justified_by_id: null,
+        justified_at: null,
+      });
+      const corrected = events.find(
+        (event) => event.action === AuditableAction.MEMBER_ATTENDANCE_CORRECTED,
+      );
+      expect([corrected?.before?.justified, corrected?.after.justified]).toEqual([true, false]);
+      expect(JSON.stringify(events)).not.toContain(NOTE);
+
+      expect((await getHistory(coordinator, monitor.id).expect(200)).body.totals).toMatchObject({
+        present: 1,
+        absent: 0,
+        justifiedAbsences: 0,
+      });
+
+      const absent = await putAttendance(coordinator, [
+        { assignmentId: monitorAssignment, status: "absent" },
+      ]).expect(200);
+      expect(itemOf(absent.body as MemberAttendanceBody[], monitorAssignment)).toMatchObject({
+        status: "absent",
+        justified: false,
+        justification: null,
+      });
+      expect((await getHistory(coordinator, monitor.id).expect(200)).body.totals).toMatchObject({
+        absent: 1,
+        justifiedAbsences: 0,
+      });
+    });
+
+    it("the teacher of the lesson reads the list with justified true and justification null; coordination and the director read the justification", async () => {
+      const attendanceId = await monitorSignedAbsent();
+      await justify(coordinator, attendanceId, { reason: "health", note: NOTE }).expect(200);
+
+      for (const actor of [teacher, monitor]) {
+        const list = (await getAttendance(actor).expect(200)).body as MemberAttendanceBody[];
+        expect(itemOf(list, monitorAssignment)).toMatchObject({
+          attendanceId,
+          justified: true,
+          justification: null,
+        });
+        expect(JSON.stringify(list)).not.toContain(NOTE);
+      }
+      for (const actor of [coordinator, director]) {
+        const list = (await getAttendance(actor).expect(200)).body as MemberAttendanceBody[];
+        expect(itemOf(list, monitorAssignment).justification).toMatchObject({ note: NOTE });
+      }
+    });
+
+    it("a correction to present and a justification at the same time end without a 500, with a presence and no justification", async () => {
+      const attendanceId = await monitorSignedAbsent();
+
+      const [justified, corrected] = await Promise.all([
+        justify(coordinator, attendanceId, { reason: "health", note: NOTE }),
+        putAttendance(director, [{ assignmentId: monitorAssignment, status: "present" }]),
+      ]);
+
+      expect(corrected.status).toBe(200);
+      expect([200, 409]).toContain(justified.status);
+      if (justified.status === 409) {
+        expect(justified.body).toEqual({
+          statusCode: 409,
+          error: "MEMBER_ATTENDANCE_NOT_ABSENT",
+          message: "Only an absence can be justified.",
+        });
+      }
+      expect(await justificationColumnsOf(attendanceId)).toMatchObject({
+        status: "present",
+        justification_reason: null,
+        justification_note: null,
+        justified_by_id: null,
+        justified_at: null,
+      });
+      expect(await activeEntriesOf(lessonId)).toHaveLength(1);
+    });
+
+    it("answers 401 without a session", async () => {
+      const attendanceId = await monitorSignedAbsent();
+
+      await request(app.getHttpServer())
+        .patch(`/member-attendance/${attendanceId}/justify`)
+        .send({ reason: "health" })
+        .expect(401);
     });
   });
 });

@@ -9,7 +9,10 @@ import {
   lessonCancelled,
   lessonInFuture,
   lessonNotFound,
+  memberAttendanceNotAbsent,
+  memberAttendanceNotFound,
   memberNotFound,
+  selfAbsenceJustificationNotAllowed,
   studentAttendanceAlreadySigned,
   studentAttendanceNotAbsent,
   studentAttendanceNotFound,
@@ -159,6 +162,24 @@ describe("attendance errors", () => {
     expect(shapeOf(classArchived())).toEqual({
       status: 409,
       body: { error: "CLASS_ARCHIVED", message: "Archived classes are read-only." },
+    });
+  });
+
+  it("builds MEMBER_ATTENDANCE_NOT_FOUND 404, MEMBER_ATTENDANCE_NOT_ABSENT 409 and SELF_ATTENDANCE_NOT_ALLOWED 403 of the justification of a member (GUS-200)", () => {
+    expect(shapeOf(memberAttendanceNotFound())).toEqual({
+      status: 404,
+      body: { error: "MEMBER_ATTENDANCE_NOT_FOUND", message: "Member attendance not found." },
+    });
+    expect(shapeOf(memberAttendanceNotAbsent())).toEqual({
+      status: 409,
+      body: { error: "MEMBER_ATTENDANCE_NOT_ABSENT", message: "Only an absence can be justified." },
+    });
+    expect(shapeOf(selfAbsenceJustificationNotAllowed())).toEqual({
+      status: 403,
+      body: {
+        error: "SELF_ATTENDANCE_NOT_ALLOWED",
+        message: "You cannot justify your own absence.",
+      },
     });
   });
 });

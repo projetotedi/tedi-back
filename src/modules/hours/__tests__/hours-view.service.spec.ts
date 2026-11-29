@@ -19,6 +19,7 @@ import { EVERYONE, peoplePopulation } from "../services/hour-entry-queries";
 import { HourCategoryNotesService } from "../services/hour-category-notes.service";
 import { HoursScopeService } from "../services/hours-scope.service";
 import { HoursViewService } from "../services/hours-view.service";
+import { PLANNING_CAP_MINUTES, PlanningCapMinutes } from "../services/planning-cap";
 
 const CREATED_AT = new Date("2026-03-10T21:00:00.000Z");
 const REVIEWED_AT = new Date("2026-03-12T13:00:00.000Z");
@@ -142,6 +143,26 @@ describe("HoursViewService", () => {
   const notes = { notesOf: jest.fn() };
   const lessons = { findLessonSummaries: jest.fn().mockResolvedValue([]) };
 
+  /** The service with the planning cap that is asked (GUS-200): the module provides 1200. */
+  async function serviceWithPlanningCap(
+    planningCapMinutes: PlanningCapMinutes,
+  ): Promise<HoursViewService> {
+    const moduleRef = await Test.createTestingModule({
+      providers: [
+        HoursViewService,
+        PermissionPolicy,
+        { provide: DataSource, useValue: dataSource },
+        { provide: HoursScopeService, useValue: scope },
+        { provide: MembersService, useValue: members },
+        { provide: PeopleService, useValue: people },
+        { provide: HourCategoryNotesService, useValue: notes },
+        { provide: LessonsService, useValue: lessons },
+        { provide: PLANNING_CAP_MINUTES, useValue: planningCapMinutes },
+      ],
+    }).compile();
+    return moduleRef.get(HoursViewService);
+  }
+
   beforeEach(async () => {
     jest.resetAllMocks();
     notes.notesOf.mockResolvedValue(new Map([["meeting", "Reuniões de março conferidas."]]));
@@ -178,19 +199,7 @@ describe("HoursViewService", () => {
     people.findRefsByIds.mockResolvedValue([]);
     eventRepository.find.mockResolvedValue([]);
 
-    const moduleRef = await Test.createTestingModule({
-      providers: [
-        HoursViewService,
-        PermissionPolicy,
-        { provide: DataSource, useValue: dataSource },
-        { provide: HoursScopeService, useValue: scope },
-        { provide: MembersService, useValue: members },
-        { provide: PeopleService, useValue: people },
-        { provide: HourCategoryNotesService, useValue: notes },
-        { provide: LessonsService, useValue: lessons },
-      ],
-    }).compile();
-    service = moduleRef.get(HoursViewService);
+    service = await serviceWithPlanningCap(1200);
   });
 
   describe("getOverview", () => {
@@ -512,6 +521,24 @@ describe("HoursViewService", () => {
       expect(hours.entries).toMatchObject({ total: 12, page: 2, limit: 5 });
       expect(hours.entries.data.map((entry) => entry.id)).toEqual([ENTRY_A, ENTRY_B]);
       expect(hours.entries.data[0]).not.toHaveProperty("deletedAt");
+    });
+
+    it("answers the planning cap of PLANNING_CAP_MINUTES as it is, null included", async () => {
+      await expect(service.getMemberHours(ANA, COORDINATOR, {})).resolves.toMatchObject({
+        planningCapMinutes: 1200,
+      });
+
+      for (const planningCapMinutes of [900, null]) {
+        const swapped = await serviceWithPlanningCap(planningCapMinutes);
+
+        const hours = await swapped.getMemberHours(ANA, COORDINATOR, {
+          from: "2026-03-01",
+          to: "2026-03-31",
+          category: HourEntryCategory.MEETING,
+        });
+
+        expect(hours.planningCapMinutes).toBe(planningCapMinutes);
+      }
     });
 
     it("narrows the summary and the statement to the category, and keeps the observation of every category", async () => {

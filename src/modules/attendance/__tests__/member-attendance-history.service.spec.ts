@@ -1,6 +1,7 @@
 import { HttpException } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { DataSource, In } from "typeorm";
+import { MemberScheduleConflictsService } from "@modules/assignments/services/member-schedule-conflicts.service";
 import {
   LessonsService,
   LessonStatus,
@@ -13,6 +14,7 @@ import { Role } from "@shared/enums/role.enum";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { MemberAttendanceCorrection } from "../entities/member-attendance-correction.entity";
 import { MemberAttendance } from "../entities/member-attendance.entity";
+import { AbsenceJustificationReason } from "../enums/absence-justification-reason.enum";
 import { MemberAttendanceStatus } from "../enums/member-attendance-status.enum";
 import { MemberAttendanceHistoryService } from "../services/member-attendance-history.service";
 
@@ -68,14 +70,36 @@ const CANCELLED = lessonOf("01999a3e-7c1b-7000-8000-0000000000f4", {
   status: LessonStatus.CANCELLED,
 });
 
-function rowOf(id: string, lesson: LessonSummary, status: MemberAttendanceStatus) {
+function rowOf(
+  id: string,
+  lesson: LessonSummary,
+  status: MemberAttendanceStatus,
+  values: Partial<MemberAttendance> = {},
+) {
   return Object.assign(new MemberAttendance(), {
     id,
     lessonId: lesson.id,
     personId: MEMBER_ID,
     status,
     confirmedAt: new Date(`${lesson.date}T18:30:00.000Z`),
+    justificationReason: null,
+    justificationNote: null,
+    justifiedById: null,
+    justifiedAt: null,
+    ...values,
   });
+}
+
+const JUSTIFIED_AT = new Date("2026-03-18T13:00:00.000Z");
+
+/** The justification of an absence by `justifiedById` (GUS-200). */
+function justifiedBy(justifiedById: string): Partial<MemberAttendance> {
+  return {
+    justificationReason: AbsenceJustificationReason.HEALTH,
+    justificationNote: "Consulta médica marcada.",
+    justifiedById,
+    justifiedAt: JUSTIFIED_AT,
+  };
 }
 
 /** A correction of the attendance `rowId`, by the coordinator unless `values` says otherwise. */
@@ -114,6 +138,7 @@ describe("MemberAttendanceHistoryService", () => {
   const members = { getMemberSummary: jest.fn() };
   const lessons = { findLessonSummaries: jest.fn() };
   const people = { findRefsByIds: jest.fn() };
+  const conflicts = { countScheduleConflicts: jest.fn() };
 
   beforeEach(async () => {
     jest.resetAllMocks();
@@ -121,6 +146,7 @@ describe("MemberAttendanceHistoryService", () => {
       target === MemberAttendanceCorrection ? correctionRepository : repository,
     );
     correctionRepository.find.mockResolvedValue([]);
+    conflicts.countScheduleConflicts.mockResolvedValue(0);
     people.findRefsByIds.mockImplementation(async (ids: string[]) =>
       [...new Set(ids)].map((id) => ({ id, name: `Person ${id.slice(-2)}` })),
     );
@@ -159,6 +185,7 @@ describe("MemberAttendanceHistoryService", () => {
         { provide: MembersService, useValue: members },
         { provide: LessonsService, useValue: lessons },
         { provide: PeopleService, useValue: people },
+        { provide: MemberScheduleConflictsService, useValue: conflicts },
       ],
     }).compile();
     service = moduleRef.get(MemberAttendanceHistoryService);
@@ -172,6 +199,7 @@ describe("MemberAttendanceHistoryService", () => {
     expect(failure.getStatus()).toBe(404);
     expect(failure.getResponse()).toMatchObject({ error: "MEMBER_NOT_FOUND" });
     expect(repository.find).not.toHaveBeenCalled();
+    expect(conflicts.countScheduleConflicts).not.toHaveBeenCalled();
   });
 
   it("answers 403 FORBIDDEN_SCOPE to a director outside the department of the member", async () => {
@@ -180,6 +208,7 @@ describe("MemberAttendanceHistoryService", () => {
     expect(failure.getStatus()).toBe(403);
     expect(failure.getResponse()).toMatchObject({ error: "FORBIDDEN_SCOPE" });
     expect(repository.find).not.toHaveBeenCalled();
+    expect(conflicts.countScheduleConflicts).not.toHaveBeenCalled();
   });
 
   it("lists presences and absences, the latest lesson first, with the totals", async () => {
@@ -193,6 +222,7 @@ describe("MemberAttendanceHistoryService", () => {
       MARCH_10_MORNING.id,
     ]);
     expect(history.items[0]).toEqual({
+      attendanceId: D2,
       lesson: {
         id: MARCH_17.id,
         title: MARCH_17.title,
@@ -202,9 +232,16 @@ describe("MemberAttendanceHistoryService", () => {
       },
       status: MemberAttendanceStatus.ABSENT,
       confirmedAt: new Date("2026-03-17T18:30:00.000Z"),
+      justified: false,
+      justification: null,
       corrections: [],
     });
-    expect(history.totals).toEqual({ present: 2, absent: 1 });
+    expect(history.totals).toEqual({
+      present: 2,
+      absent: 1,
+      justifiedAbsences: 0,
+      scheduleConflicts: 0,
+    });
 
     // Two lessons at the same day and time: the id of the row decides, ascending.
     const twin = lessonOf("01999a3e-7c1b-7000-8000-0000000000f5", { date: "2026-03-17" });
@@ -224,7 +261,12 @@ describe("MemberAttendanceHistoryService", () => {
     const history = await service.getByMember(MEMBER_ID, COORDINATOR);
 
     expect(history.items.map((item) => item.lesson.id)).toEqual([MARCH_17.id]);
-    expect(history.totals).toEqual({ present: 0, absent: 1 });
+    expect(history.totals).toEqual({
+      present: 0,
+      absent: 1,
+      justifiedAbsences: 0,
+      scheduleConflicts: 0,
+    });
   });
 
   it("reads the lessons in one call to LessonsService.findLessonSummaries, and none for a member without attendance", async () => {
@@ -240,7 +282,7 @@ describe("MemberAttendanceHistoryService", () => {
     jest.clearAllMocks();
     repository.find.mockResolvedValue([]);
     expect(await service.getByMember(MEMBER_ID, COORDINATOR)).toEqual({
-      totals: { present: 0, absent: 0 },
+      totals: { present: 0, absent: 0, justifiedAbsences: 0, scheduleConflicts: 0 },
       items: [],
     });
     expect(lessons.findLessonSummaries).not.toHaveBeenCalled();
@@ -328,6 +370,80 @@ describe("MemberAttendanceHistoryService", () => {
     });
     expect(people.findRefsByIds).toHaveBeenCalledTimes(1);
     expect(people.findRefsByIds).toHaveBeenCalledWith([DIRECTOR_OF_TECH.id, COORDINATOR.id]);
+  });
+
+  it("counts in justifiedAbsences only the justified absences of the kept rows, which absent counts too (GUS-200)", async () => {
+    repository.find.mockResolvedValue([
+      rowOf(D1, MARCH_10_MORNING, MemberAttendanceStatus.ABSENT, justifiedBy(COORDINATOR.id)),
+      rowOf(D2, MARCH_17, MemberAttendanceStatus.ABSENT),
+      rowOf(D3, CANCELLED, MemberAttendanceStatus.ABSENT, justifiedBy(COORDINATOR.id)),
+      rowOf(D4, MARCH_10_AFTERNOON, MemberAttendanceStatus.PRESENT),
+    ]);
+
+    const history = await service.getByMember(MEMBER_ID, COORDINATOR);
+
+    // D3 is justified, but its lesson is cancelled: out of every total. D2 is not justified.
+    expect(history.totals).toEqual({
+      present: 1,
+      absent: 2,
+      justifiedAbsences: 1,
+      scheduleConflicts: 0,
+    });
+  });
+
+  it("answers scheduleConflicts from ONE call to MemberScheduleConflictsService, with the id of the member, with and without attendance (GUS-200)", async () => {
+    conflicts.countScheduleConflicts.mockResolvedValue(3);
+
+    const history = await service.getByMember(MEMBER_ID.toUpperCase(), DIRECTOR_OF_TECH);
+    expect(history.totals.scheduleConflicts).toBe(3);
+    expect(conflicts.countScheduleConflicts).toHaveBeenCalledTimes(1);
+    expect(conflicts.countScheduleConflicts).toHaveBeenCalledWith(MEMBER_ID);
+
+    jest.clearAllMocks();
+    repository.find.mockResolvedValue([]);
+    expect(await service.getByMember(MEMBER_ID, COORDINATOR)).toEqual({
+      totals: { present: 0, absent: 0, justifiedAbsences: 0, scheduleConflicts: 3 },
+      items: [],
+    });
+    expect(conflicts.countScheduleConflicts).toHaveBeenCalledTimes(1);
+    expect(lessons.findLessonSummaries).not.toHaveBeenCalled();
+  });
+
+  it("reads the names of who corrected and of who justified in ONE call, and maps the justification of each item (GUS-200)", async () => {
+    repository.find.mockResolvedValue([
+      rowOf(D2, MARCH_17, MemberAttendanceStatus.ABSENT, justifiedBy(DIRECTOR_OF_TECH.id)),
+      rowOf(D3, CANCELLED, MemberAttendanceStatus.ABSENT, justifiedBy(COORDINATOR.id)),
+      rowOf(D4, MARCH_10_AFTERNOON, MemberAttendanceStatus.PRESENT),
+    ]);
+    correctionRepository.find.mockResolvedValue([
+      correctionOf("01999a3e-7c1b-7000-8000-0000000c0001", D4, { correctedById: COORDINATOR.id }),
+    ]);
+
+    const history = await service.getByMember(MEMBER_ID, COORDINATOR);
+
+    // D3 is left out with its cancelled lesson: its justifier is not read.
+    expect(people.findRefsByIds).toHaveBeenCalledTimes(1);
+    expect(people.findRefsByIds).toHaveBeenCalledWith([COORDINATOR.id, DIRECTOR_OF_TECH.id]);
+    expect(history.items[0]).toMatchObject({
+      attendanceId: D2,
+      justified: true,
+      justification: {
+        reason: AbsenceJustificationReason.HEALTH,
+        note: "Consulta médica marcada.",
+        justifiedBy: { id: DIRECTOR_OF_TECH.id, name: `Person ${DIRECTOR_OF_TECH.id.slice(-2)}` },
+        justifiedAt: JUSTIFIED_AT,
+      },
+    });
+    expect(history.items[1]).toMatchObject({ justified: false, justification: null });
+
+    jest.clearAllMocks();
+    correctionRepository.find.mockResolvedValue([]);
+    const toTheDirector = await service.getByMember(MEMBER_ID, DIRECTOR_OF_TECH);
+    expect(people.findRefsByIds).toHaveBeenCalledWith([DIRECTOR_OF_TECH.id]);
+    expect(toTheDirector.items[0].justification?.justifiedBy).toEqual({
+      id: DIRECTOR_OF_TECH.id,
+      name: `Person ${DIRECTOR_OF_TECH.id.slice(-2)}`,
+    });
   });
 
   it("reads no names when there is no correction, and no corrections for a member without attendance or whose lessons are all cancelled", async () => {

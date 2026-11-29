@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { LessonAgendaRef } from "@modules/lessons/services/lesson-listing.service";
-import { LessonStatus, LessonSummary } from "@modules/lessons/services/lessons.service";
+import { LessonStatus } from "@modules/lessons/services/lessons.service";
 import { LessonAssignment } from "../entities/lesson-assignment.entity";
 import { AssignmentRole } from "../enums/assignment-role.enum";
 import { AssignmentSource } from "../enums/assignment-source.enum";
@@ -50,20 +50,6 @@ function buildAssignment(overrides: Partial<LessonAssignment> = {}): LessonAssig
     deletedAt: null,
     ...overrides,
   });
-}
-
-function buildLesson(overrides: Partial<LessonSummary> = {}): LessonSummary {
-  return {
-    id: LESSON_ID,
-    classId: "01999a3e-7c1b-7000-8000-0000000000c1",
-    title: "Teclado, mouse e janelas",
-    date: "2026-03-10",
-    startTime: "14:00",
-    endTime: "15:30",
-    status: LessonStatus.PLANNED,
-    expectedMonitors: 2,
-    ...overrides,
-  };
 }
 
 const PERSON = { id: PERSON_ID, name: "Monitor Um" };
@@ -257,7 +243,7 @@ describe("toMemberAssignmentResponse", () => {
   it("has the lesson, the role, the status and the source, and no note, whatever the assignment has", () => {
     const response = toMemberAssignmentResponse(
       buildAssignment({ note: NOTE }),
-      buildLesson(),
+      buildAgendaRef(),
       TODAY,
     );
 
@@ -271,14 +257,28 @@ describe("toMemberAssignmentResponse", () => {
       "statusReason",
     ]);
     expect(JSON.stringify(response)).not.toContain(NOTE);
+  });
+
+  it("maps the class of the agenda ref into the lesson of the member list, and nothing else of the agenda", () => {
+    const response = toMemberAssignmentResponse(buildAssignment(), buildAgendaRef(), TODAY);
+
     expect(response.lesson).toEqual({
       id: LESSON_ID,
-      title: "Teclado, mouse e janelas",
+      title: "Arquivos e pastas",
       date: "2026-03-10",
       startTime: "14:00",
       endTime: "15:30",
       status: LessonStatus.PLANNED,
+      class: {
+        id: "01999a3e-7c1b-7000-8000-0000000000c1",
+        code: "INFO-A",
+        name: "Informática Básica, turma A",
+      },
     });
+    expect(response.lesson).not.toHaveProperty("sequenceOrder");
+    expect(response.lesson).not.toHaveProperty("location");
+    expect(response.lesson).not.toHaveProperty("classActive");
+    expect(response.lesson).not.toHaveProperty("expectedMonitors");
   });
 });
 
@@ -289,10 +289,10 @@ describe("toMemberAssignmentResponse: the status as of today (GUS-179)", () => {
   });
 
   it("answers expired for a pending application of a lesson before today, and pending on its day", () => {
-    expect(toMemberAssignmentResponse(application, buildLesson(), TOMORROW).status).toBe(
+    expect(toMemberAssignmentResponse(application, buildAgendaRef(), TOMORROW).status).toBe(
       AssignmentStatus.EXPIRED,
     );
-    expect(toMemberAssignmentResponse(application, buildLesson(), TODAY).status).toBe(
+    expect(toMemberAssignmentResponse(application, buildAgendaRef(), TODAY).status).toBe(
       AssignmentStatus.PENDING,
     );
   });
@@ -305,7 +305,7 @@ describe("toMemberAssignmentResponse: the status as of today (GUS-179)", () => {
 
     const response = toMemberAssignmentResponse(
       cancelled,
-      buildLesson({ status: LessonStatus.CANCELLED }),
+      buildAgendaRef({ status: LessonStatus.CANCELLED }),
       TODAY,
     );
 

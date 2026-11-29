@@ -115,6 +115,7 @@ interface MemberAssignmentBody extends Record<string, unknown> {
     startTime: string;
     endTime: string;
     status: string;
+    class: { id: string; code: string; name: string };
   };
   role: string;
   status: string;
@@ -1888,6 +1889,7 @@ describe("Assignments (e2e)", () => {
             startTime: "14:00",
             endTime: "15:30",
             status: "planned",
+            class: { id: classId, code: "INFO-A", name: "INFO-A" },
           },
           role: "teacher",
           status: "confirmed",
@@ -1902,6 +1904,59 @@ describe("Assignments (e2e)", () => {
         expect.objectContaining({
           id: first.id,
           lesson: expect.objectContaining({ title: "Primeira" }),
+        }),
+      ]);
+    });
+
+    it("lists the class of each lesson: its name, or its code when it has none (GUS-200)", async () => {
+      const courseId = await createCourse("Segurança Digital");
+      const named = await classesService.create(
+        {
+          courseId,
+          code: "SEG-A",
+          name: "Informática Básica — A",
+          editionName: "2026.1",
+          ...CLASS_PERIOD,
+          capacity: 15,
+        },
+        director.id,
+      );
+      const namedLesson = await createLesson({
+        classId: named.id,
+        title: "Com nome",
+        date: "2026-03-24",
+      });
+      const codeLesson = await createLesson({ title: "Sem nome", date: "2026-03-17" });
+      await assign(ana, {}, { lesson: namedLesson });
+      await assign(ana, {}, { lesson: codeLesson });
+
+      const res = await getMemberAssignments(ana.id, coordinator).expect(200);
+
+      expect(
+        (res.body as MemberAssignmentBody[]).map((item) => [item.lesson.title, item.lesson.class]),
+      ).toEqual([
+        ["Com nome", { id: named.id, code: "SEG-A", name: "Informática Básica — A" }],
+        ["Sem nome", { id: classId, code: "INFO-A", name: "INFO-A" }],
+      ]);
+    });
+
+    it("keeps the class of a lesson whose class was archived (GUS-200)", async () => {
+      const courseId = await createCourse("Segurança Digital");
+      const archivedClass = await createClassOf(courseId, "SEG-ARCH");
+      const archivedLesson = await createLesson({ classId: archivedClass, title: "Arquivada" });
+      await assign(ana, { status: "confirmed" }, { lesson: archivedLesson });
+      await classesService.archive(archivedClass, undefined, director.id);
+
+      const res = await getMemberAssignments(ana.id, coordinator).expect(200);
+
+      expect(res.body).toEqual([
+        expect.objectContaining({
+          lesson: expect.objectContaining({
+            id: archivedLesson,
+            title: "Arquivada",
+            class: { id: archivedClass, code: "SEG-ARCH", name: "SEG-ARCH" },
+          }),
+          status: "confirmed",
         }),
       ]);
     });

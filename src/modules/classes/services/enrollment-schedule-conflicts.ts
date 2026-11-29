@@ -1,3 +1,4 @@
+import { LessonTime, lessonTimesOverlap } from "@shared/dates/lesson-time";
 import { EnrollmentScheduleConflictResponseDto } from "../dto/enrollment-schedule-conflict.response.dto";
 import { ClassLessonSlot } from "./class-lessons.registry";
 import { EnrollmentClassRow, toEnrollmentClassRef } from "./enrollment-response.mapper";
@@ -7,21 +8,9 @@ export interface StudentActiveClassRow extends EnrollmentClassRow {
   studentId: string;
 }
 
-/** When a lesson takes place: the day ("YYYY-MM-DD") and the wall clock ("HH:mm"). */
-export type LessonTime = Pick<ClassLessonSlot, "date" | "startTime" | "endTime">;
-
 /**
- * Whether two lessons overlap (RN-19): the same day, and the times as half-open intervals
- * `[startTime, endTime)`, so a lesson that ends when the other starts does not overlap it.
- * "HH:mm" strings with leading zeros compare in the order of the clock.
- */
-export function slotsOverlap(a: LessonTime, b: LessonTime): boolean {
-  return a.date === b.date && a.startTime < b.endTime && b.startTime < a.endTime;
-}
-
-/**
- * The earliest day on which a lesson of `targetSlots` overlaps one of `otherSlots`, or null when
- * none does. The inputs come in any order. Every pair is compared: the lessons of a class from today
+ * The earliest day on which a lesson of `targetSlots` overlaps one of `otherSlots`
+ * (`lessonTimesOverlap`, RN-19), or null when none does. The inputs come in any order. Every pair is compared: the lessons of a class from today
  * on are a few dozen, so the pairs of two classes stay in the thousands.
  */
 export function firstOverlapDate(
@@ -31,7 +20,7 @@ export function firstOverlapDate(
   let first: string | null = null;
   for (const target of targetSlots) {
     for (const other of otherSlots) {
-      if (slotsOverlap(target, other) && (first === null || target.date < first)) {
+      if (lessonTimesOverlap(target, other) && (first === null || target.date < first)) {
         first = target.date;
       }
     }

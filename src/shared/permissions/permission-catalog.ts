@@ -110,7 +110,7 @@ export const PERMISSION_CATALOG: Readonly<
   },
   [Permission.ATTENDANCE_CORRECT]: {
     section: "Chamada",
-    action: "Corrigir presença já registrada",
+    action: "Corrigir presença já registrada e justificar falta de membro",
   },
   [Permission.STUDENTS_VIEW]: {
     section: "Alunos",

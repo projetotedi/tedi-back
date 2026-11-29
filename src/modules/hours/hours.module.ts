@@ -23,6 +23,7 @@ import { HoursScopeService } from "./services/hours-scope.service";
 import { HoursViewService } from "./services/hours-view.service";
 import { HoursService } from "./services/hours.service";
 import { LESSON_HOURS_INITIAL_STATUS, LessonHoursService } from "./services/lesson-hours.service";
+import { DEFAULT_PLANNING_CAP_MINUTES, PLANNING_CAP_MINUTES } from "./services/planning-cap";
 
 /**
  * The bank of hours (E7). As docs/ARCHITECTURE.md section 3 draws it (people <- hours):
@@ -42,6 +43,8 @@ import { LESSON_HOURS_INITIAL_STATUS, LessonHoursService } from "./services/less
  * (`hourEntryId`). The cancellation of a lesson (RN-07) arrives by event (LessonCancelledListener).
  * LESSON_HOURS_INITIAL_STATUS: lesson hours are born `approved` (Q6.6 still open; `pending` sends
  * them to the queue of the review, GUS-164).
+ * PLANNING_CAP_MINUTES: the monthly cap of planning hours that GET /members/:id/hours answers, an
+ * alert only (RF-069, GUS-200); null would mean no cap.
  */
 @Module({
   imports: [
@@ -69,6 +72,7 @@ import { LESSON_HOURS_INITIAL_STATUS, LessonHoursService } from "./services/less
     LessonHoursService,
     LessonCancelledListener,
     { provide: LESSON_HOURS_INITIAL_STATUS, useValue: HourEntryStatus.APPROVED },
+    { provide: PLANNING_CAP_MINUTES, useValue: DEFAULT_PLANNING_CAP_MINUTES },
     Clock,
   ],
   exports: [LessonHoursService],
