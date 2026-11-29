@@ -9,9 +9,9 @@ import { normalizePagination, PaginatedResult } from "@shared/pagination/paginat
 import { Permission } from "@shared/permissions/permission.enum";
 import { PermissionPolicy } from "@shared/permissions/permission.policy";
 import { HourEntryEventResponseDto } from "../dto/hour-entry-event.response.dto";
+import { HoursBankQueryDto } from "../dto/hours-bank-query.dto";
 import { HoursOverviewQueryDto } from "../dto/hours-overview-query.dto";
 import { HoursOverviewResponseDto } from "../dto/hours-overview.response.dto";
-import { HoursPageQueryDto } from "../dto/hours-page-query.dto";
 import { HoursPeriodQueryDto } from "../dto/hours-period-query.dto";
 import { HoursSummaryResponseDto } from "../dto/hours-summary.response.dto";
 import { ListHourEntriesQueryDto } from "../dto/list-hour-entries-query.dto";
@@ -25,6 +25,7 @@ import { hourEntryNotFound, memberNotFound } from "./hour-entry-errors";
 import { findCancelledLessonIds } from "./hour-entry-lessons";
 import { toHourEntryResponse } from "./hour-entry-response.mapper";
 import {
+  applyCategory,
   applyPopulation,
   applyQueueOrder,
   applyStatementOrder,
@@ -81,6 +82,10 @@ export class HoursViewService {
    * most declared minutes, then the person id, paginated in the query. The name lives in people, so
    * it does not take part in the order.
    *
+   * With a category (GUS-177), the totals, the lines and their count only take the entries of that
+   * category: a member without one in the period is not a line, and the other categories of
+   * byCategory read zero.
+   *
    * Three reads, one after the other (one connection per request): the totals, the page, the count
    * of members; then the names of the page in one call to findMemberRefs. 400 INVALID_PERIOD before
    * anything; nobody in the scope answers zero totals and an empty page without querying.
@@ -130,11 +135,14 @@ export class HoursViewService {
    * unknown or a deleted person answers 404 MEMBER_NOT_FOUND, BEFORE the 403 FORBIDDEN_SCOPE of a
    * director outside the department of the approved registration of the member. Coordination
    * without a member profile opens here too. 400 INVALID_PERIOD before anything.
+   *
+   * With a category, the totals and the statement only take its entries; the observations of every
+   * category still come (they are not entries).
    */
   async getMemberHours(
     requestedPersonId: string,
     actor: AuthUser,
-    query: HoursPageQueryDto,
+    query: HoursBankQueryDto,
   ): Promise<MemberHoursResponseDto> {
     assertValidPeriod(query);
     const { page, limit } = normalizePagination(query);
@@ -151,6 +159,7 @@ export class HoursViewService {
 
     const builder = this.entries();
     applyPeriod(builder, query);
+    applyCategory(builder, query.category);
     applyPopulation(builder, population);
     applyStatementOrder(builder);
     const [entries, total] = await builder
@@ -175,9 +184,9 @@ export class HoursViewService {
   /**
    * `GET /hour-entries`: the queue of validation (F7.3). The entries of one status (pending by
    * default) of the members the actor reads with hours.viewOthers, the oldest day first, each with
-   * whose it is. Filters by person and period. The entries of the actor herself come too (she
-   * cannot review them: 409 SELF_REVIEW_NOT_ALLOWED). 400 INVALID_PERIOD before querying; nobody in
-   * the scope answers an empty page without querying.
+   * whose it is. Filters by person, period and category (GUS-177). The entries of the actor herself
+   * come too (she cannot review them: 409 SELF_REVIEW_NOT_ALLOWED). 400 INVALID_PERIOD before
+   * querying; nobody in the scope answers an empty page without querying.
    */
   async listEntries(
     actor: AuthUser,
@@ -193,6 +202,7 @@ export class HoursViewService {
       status: query.status ?? HourEntryStatus.PENDING,
     });
     applyPeriod(builder, query);
+    applyCategory(builder, query.category);
     applyPopulation(builder, population);
     if (query.personId !== undefined) {
       builder.andWhere("entry.person_id = :personId", { personId: query.personId });
@@ -253,21 +263,25 @@ export class HoursViewService {
     );
   }
 
-  /** The totals of the population in the period; `notes` only for the summary of one member. */
+  /**
+   * The totals of the population in the period and the category; `notes` only for the summary of
+   * one member.
+   */
   private async readSummary(
-    period: HoursPeriodQueryDto,
+    filter: HoursBankQueryDto,
     population: HoursPopulation,
     notes?: ReadonlyMap<string, string>,
   ): Promise<HoursSummaryResponseDto> {
     const builder = this.entries();
-    applyPeriod(builder, period);
+    applyPeriod(builder, filter);
+    applyCategory(builder, filter.category);
     applyPopulation(builder, population);
-    return buildHoursSummary(await selectSummaryRows(builder), periodOf(period), notes);
+    return buildHoursSummary(await selectSummaryRows(builder), periodOf(filter), notes);
   }
 
   /** A page of the totals of each member; the statuses go as parameters, never in the SQL text. */
   private readMemberTotals(
-    period: HoursPeriodQueryDto,
+    filter: HoursBankQueryDto,
     population: HoursPopulation,
     page: number,
     limit: number,
@@ -289,7 +303,8 @@ export class HoursViewService {
         pending: HourEntryStatus.PENDING,
         bankStatuses: [...BANK_STATUSES],
       });
-    applyPeriod(builder, period);
+    applyPeriod(builder, filter);
+    applyCategory(builder, filter.category);
     applyPopulation(builder, population);
 
     return builder
@@ -304,11 +319,12 @@ export class HoursViewService {
 
   /** How many members have entries in the period, under the same filters as the page. */
   private async countMembers(
-    period: HoursPeriodQueryDto,
+    filter: HoursBankQueryDto,
     population: HoursPopulation,
   ): Promise<number> {
     const builder = this.entries().select("COUNT(DISTINCT entry.person_id)::int", "total");
-    applyPeriod(builder, period);
+    applyPeriod(builder, filter);
+    applyCategory(builder, filter.category);
     applyPopulation(builder, population);
 
     const counted = await builder.getRawOne<{ total: unknown }>();

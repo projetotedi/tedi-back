@@ -96,7 +96,7 @@ export class HoursController {
   @ApiOkResponse({
     schema: { type: "string", format: "binary" },
     description:
-      "CSV in UTF-8 with BOM, separated by ; with CRLF: a header and one line per entry of the period, in the order date, id. The name of the file comes in Content-Disposition.",
+      "CSV in UTF-8 with BOM, separated by ; with CRLF: a header and one line per entry of the period, in the order date, id. The name of the file comes in Content-Disposition. It has no category filter: a category sent is ignored and every category comes (GUS-177, C1).",
   })
   @ApiBadRequestResponse({
     type: ApiErrorDto,

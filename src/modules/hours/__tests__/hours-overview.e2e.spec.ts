@@ -41,6 +41,20 @@ const SESSION_COOKIE_NAME = "tedi_session";
 const UNKNOWN_ID = "01999a3e-0000-7000-8000-000000000000";
 const JUSTIFICATION = "A reunião durou duas horas, conforme a ata.";
 const MARCH = { from: "2026-03-01", to: "2026-03-31" };
+const CATEGORIES = ["lesson", "planning", "event", "management", "meeting", "support", "other"];
+const CATEGORY_OUTSIDE_THE_ENUM = {
+  statusCode: 400,
+  message: "Bad request.",
+  error: "VALIDATION_FAILED",
+  details: [
+    {
+      field: "category",
+      message:
+        "category must be one of the following values: lesson, planning, event, management, meeting, support, other",
+    },
+  ],
+};
+const MEETING_NOTE = "Reuniões de março conferidas.";
 
 interface Actor {
   id: string;
@@ -80,6 +94,7 @@ interface CategoryTotal {
   declaredMinutes: number;
   bankMinutes: number;
   pendingMinutes: number;
+  note: string | null;
 }
 
 interface Summary {
@@ -160,6 +175,13 @@ function cardNumbers(summary: Summary) {
     adjustedOrRejected: adjusted.entries + rejected.entries,
     notAccepted: adjusted.declaredMinutes - adjusted.validatedMinutes + rejected.declaredMinutes,
   };
+}
+
+const ZERO_CARD = { logged: 0, validated: 0, pending: 0, adjustedOrRejected: 0, notAccepted: 0 };
+
+/** A category without entries in the reading, with the observation it may still carry. */
+function zeroCategory(category: string, note: string | null = null): CategoryTotal {
+  return { category, entries: 0, declaredMinutes: 0, bankMinutes: 0, pendingMinutes: 0, note };
 }
 
 describe("hours views (e2e)", () => {
@@ -309,6 +331,26 @@ describe("hours views (e2e)", () => {
       .get(`/members/${id}/hours`)
       .query(query)
       .set("Cookie", actor.cookie);
+  }
+
+  async function overviewBody(actor: Actor, query: Record<string, string> = {}): Promise<Overview> {
+    return (await overviewOf(actor, query).expect(200)).body as Overview;
+  }
+
+  async function memberHoursBody(
+    actor: Actor,
+    id: string,
+    query: Record<string, string> = {},
+  ): Promise<MemberHours> {
+    return (await memberHoursOf(actor, id, query).expect(200)).body as MemberHours;
+  }
+
+  async function putNote(memberId: string, category: string, note: string): Promise<void> {
+    await request(app.getHttpServer())
+      .put(`/members/${memberId}/hours/notes`)
+      .set("Cookie", coordinator.cookie)
+      .send({ category, note })
+      .expect(200);
   }
 
   /**
@@ -519,6 +561,169 @@ describe("hours views (e2e)", () => {
         }
       }
       expect(typeof overview.members.total).toBe("number");
+    });
+
+    it("narrows the totals and the members to the category, combined with the period (GUS-177 CA1)", async () => {
+      await logTheMonth();
+      await logOwn(memberComms, { category: "meeting", declaredMinutes: 45, date: "2026-04-02" });
+      const unfiltered = await overviewBody(coordinator, MARCH);
+
+      const meeting = await overviewBody(coordinator, { ...MARCH, category: "meeting" });
+      expect(meeting.summary).toMatchObject({ from: "2026-03-01", to: "2026-03-31" });
+      expect(cardNumbers(meeting.summary)).toEqual({
+        logged: 240,
+        validated: 120,
+        pending: 0,
+        adjustedOrRejected: 1,
+        notAccepted: 120,
+      });
+      expect(meeting.summary.byCategory).toHaveLength(7);
+      expect(categoryOf(meeting.summary, "meeting")).toEqual(
+        categoryOf(unfiltered.summary, "meeting"),
+      );
+      expect(categoryOf(meeting.summary, "planning")).toEqual(zeroCategory("planning"));
+      expect(meeting.members).toEqual({
+        data: [
+          {
+            personId: memberTech.id,
+            member: {
+              id: memberTech.id,
+              name: "Ana Souza",
+              department: { id: tech, name: "Tecnologia" },
+            },
+            entries: 1,
+            declaredMinutes: 240,
+            bankMinutes: 120,
+            pendingEntries: 0,
+            pendingMinutes: 0,
+          },
+        ],
+        total: 1,
+        page: 1,
+        limit: 20,
+      });
+
+      const meetingAnyDay = await overviewBody(coordinator, { category: "meeting" });
+      expect(cardNumbers(meetingAnyDay.summary).logged).toBe(285);
+      expect(meetingAnyDay.members.total).toBe(2);
+      expect(
+        meetingAnyDay.members.data.map((line) => [line.personId, line.pendingMinutes]),
+      ).toEqual([
+        [memberComms.id, 45],
+        [memberTech.id, 0],
+      ]);
+
+      const planning = await overviewBody(coordinator, { ...MARCH, category: "planning" });
+      expect(cardNumbers(planning.summary)).toEqual({
+        logged: 750,
+        validated: 60,
+        pending: 390,
+        adjustedOrRejected: 1,
+        notAccepted: 300,
+      });
+      expect(planning.members.total).toBe(3);
+      expect(planning.members.data).toEqual([
+        expect.objectContaining({
+          personId: memberComms.id,
+          entries: 2,
+          declaredMinutes: 300,
+          bankMinutes: 0,
+          pendingEntries: 2,
+          pendingMinutes: 300,
+        }),
+        expect.objectContaining({
+          personId: memberTech.id,
+          entries: 2,
+          declaredMinutes: 150,
+          bankMinutes: 60,
+          pendingEntries: 1,
+          pendingMinutes: 90,
+        }),
+        expect.objectContaining({
+          personId: memberTech2.id,
+          entries: 1,
+          declaredMinutes: 300,
+          bankMinutes: 0,
+          pendingEntries: 0,
+          pendingMinutes: 0,
+        }),
+      ]);
+    });
+
+    it("sums, over the seven categories, the totals of the overview without a category, which stays as it was (GUS-177 CA2)", async () => {
+      await logTheMonth();
+
+      const unfiltered = await overviewBody(coordinator, MARCH);
+      expect(cardNumbers(unfiltered.summary)).toEqual({
+        logged: 990,
+        validated: 180,
+        pending: 390,
+        adjustedOrRejected: 2,
+        notAccepted: 420,
+      });
+      expect(unfiltered.members.total).toBe(3);
+
+      const cards: Array<ReturnType<typeof cardNumbers>> = [];
+      for (const category of CATEGORIES) {
+        const filtered = await overviewBody(coordinator, { ...MARCH, category });
+        cards.push(cardNumbers(filtered.summary));
+        expect(categoryOf(filtered.summary, category)).toEqual(
+          categoryOf(unfiltered.summary, category),
+        );
+      }
+      const summed = (key: keyof typeof ZERO_CARD) =>
+        cards.reduce((total, card) => total + card[key], 0);
+      expect({
+        logged: summed("logged"),
+        validated: summed("validated"),
+        pending: summed("pending"),
+        adjustedOrRejected: summed("adjustedOrRejected"),
+        notAccepted: summed("notAccepted"),
+      }).toEqual(cardNumbers(unfiltered.summary));
+
+      for (const category of ["event", "lesson"]) {
+        const empty = await overviewBody(coordinator, { ...MARCH, category });
+        expect(empty.members).toEqual({ data: [], total: 0, page: 1, limit: 20 });
+        expect(empty.summary).toMatchObject({
+          from: "2026-03-01",
+          to: "2026-03-31",
+          bankMinutes: 0,
+        });
+        expect(cardNumbers(empty.summary)).toEqual(ZERO_CARD);
+        expect(empty.summary.byCategory).toEqual(CATEGORIES.map((item) => zeroCategory(item)));
+      }
+    });
+
+    it("narrows the department of a director and the search to the category too (GUS-177 CA1)", async () => {
+      await logTheMonth();
+
+      const department = await overviewBody(directorTech, { ...MARCH, category: "planning" });
+      expect(department.members.data.map((line) => line.personId)).toEqual([
+        memberTech.id,
+        memberTech2.id,
+      ]);
+      expect(cardNumbers(department.summary).logged).toBe(450);
+
+      const searched = await overviewBody(coordinator, {
+        ...MARCH,
+        category: "planning",
+        search: "a3",
+      });
+      expect(searched.members.data.map((line) => line.personId)).toEqual([memberComms.id]);
+      expect(cardNumbers(searched.summary).logged).toBe(300);
+
+      const nobody = await overviewBody(directorWithoutDepartment, {
+        ...MARCH,
+        category: "planning",
+      });
+      expect(nobody.members).toEqual({ data: [], total: 0, page: 1, limit: 20 });
+      expect(cardNumbers(nobody.summary)).toEqual(ZERO_CARD);
+    });
+
+    it("answers 400 VALIDATION_FAILED with the field for a category outside the enum", async () => {
+      const res = await overviewOf(coordinator, { ...MARCH, category: "class" }).expect(400);
+
+      expect(res.body).toEqual(CATEGORY_OUTSIDE_THE_ENUM);
     });
 
     it("answers 400 VALIDATION_FAILED for a search over 100 characters and a limit of 0, with the fields", async () => {
@@ -838,6 +1043,112 @@ describe("hours views (e2e)", () => {
 
       const member = await memberHoursOf(memberTech, memberTech2.id).expect(403);
       expect(member.body.error).toBe("FORBIDDEN");
+    });
+
+    /**
+     * Ana (tech): meeting 240 on 12/03 adjusted to 120, planning 90 on 10/03, planning 60 on 02/04,
+     * and the observation of coordination on meeting. Bruno (tech): planning 30.
+     */
+    async function logTheMember() {
+      const meeting = await logOwn(memberTech, {
+        category: "meeting",
+        declaredMinutes: 240,
+        date: "2026-03-12",
+      });
+      const planning = await logOwn(memberTech, { declaredMinutes: 90, date: "2026-03-10" });
+      const april = await logOwn(memberTech, { declaredMinutes: 60, date: "2026-04-02" });
+      await logOwn(memberTech2, { declaredMinutes: 30 });
+      await adjust(meeting.id, 120);
+      await putNote(memberTech.id, "meeting", MEETING_NOTE);
+      return { meeting, planning, april };
+    }
+
+    it("narrows the summary and the statement of the member to the category, combined with the period, and keeps the observations (GUS-177 CA1)", async () => {
+      const { meeting, planning, april } = await logTheMember();
+
+      const hours = await memberHoursBody(coordinator, memberTech.id, {
+        ...MARCH,
+        category: "planning",
+      });
+      expect(hours.summary).toMatchObject({ from: "2026-03-01", to: "2026-03-31", bankMinutes: 0 });
+      expect(statusOf(hours.summary, "pending")).toEqual({
+        status: "pending",
+        entries: 1,
+        declaredMinutes: 90,
+        validatedMinutes: 0,
+      });
+      expect(categoryOf(hours.summary, "planning")).toEqual({
+        category: "planning",
+        entries: 1,
+        declaredMinutes: 90,
+        bankMinutes: 0,
+        pendingMinutes: 90,
+        note: null,
+      });
+      expect(categoryOf(hours.summary, "meeting")).toEqual(zeroCategory("meeting", MEETING_NOTE));
+      expect(hours.summary.byCategory).toHaveLength(7);
+      expect(hours.entries).toMatchObject({ total: 1, page: 1, limit: 20 });
+      expect(hours.entries.data.map((entry) => entry.id)).toEqual([planning.id]);
+
+      const anyDay = await memberHoursBody(coordinator, memberTech.id, { category: "planning" });
+      expect(anyDay.entries.total).toBe(2);
+      expect(anyDay.entries.data.map((entry) => entry.id)).toEqual([april.id, planning.id]);
+
+      const meetings = await memberHoursBody(coordinator, memberTech.id, {
+        ...MARCH,
+        category: "meeting",
+      });
+      expect(meetings.summary.bankMinutes).toBe(120);
+      expect(meetings.entries.data).toEqual([
+        expect.objectContaining({
+          id: meeting.id,
+          status: "adjusted",
+          validatedMinutes: 120,
+          reviewNote: JUSTIFICATION,
+        }),
+      ]);
+      expect(categoryOf(meetings.summary, "meeting").note).toBe(MEETING_NOTE);
+    });
+
+    it("answers an empty statement and zero totals for a category without entries, and the totals of today without a category (GUS-177 CA2)", async () => {
+      await logTheMember();
+
+      const empty = await memberHoursBody(coordinator, memberTech.id, {
+        ...MARCH,
+        category: "event",
+      });
+      expect(empty.member).toEqual({
+        id: memberTech.id,
+        name: "Ana Souza",
+        department: { id: tech, name: "Tecnologia" },
+      });
+      expect(empty.entries).toEqual({ data: [], total: 0, page: 1, limit: 20 });
+      expect(empty.summary).toMatchObject({ from: "2026-03-01", to: "2026-03-31", bankMinutes: 0 });
+      expect(cardNumbers(empty.summary)).toEqual(ZERO_CARD);
+
+      const unfiltered = await memberHoursBody(coordinator, memberTech.id, MARCH);
+      expect(unfiltered.summary.bankMinutes).toBe(120);
+      expect(unfiltered.entries.total).toBe(2);
+      expect(cardNumbers(unfiltered.summary).logged).toBe(330);
+    });
+
+    it("keeps the 403 FORBIDDEN_SCOPE of a director and answers 400 VALIDATION_FAILED for a category outside the enum", async () => {
+      await logTheMember();
+
+      const inDepartment = await memberHoursBody(directorTech, memberTech.id, {
+        category: "planning",
+      });
+      expect(inDepartment.entries.total).toBe(2);
+
+      const outside = await memberHoursOf(directorTech, memberComms.id, {
+        category: "planning",
+      }).expect(403);
+      expect(outside.body).toMatchObject({ statusCode: 403, error: "FORBIDDEN_SCOPE" });
+
+      const invalid = await memberHoursOf(coordinator, memberTech.id, { category: "class" }).expect(
+        400,
+      );
+      expect(invalid.body).toEqual(CATEGORY_OUTSIDE_THE_ENUM);
     });
   });
 });

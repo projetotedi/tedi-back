@@ -12758,6 +12758,15 @@
             }
           },
           {
+            "description": "Only the entries of this category. One value, lesson included. Omit for every category.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HourEntryCategory"
+            }
+          },
+          {
             "description": "Only the entries with this status. One value; pending when omitted.",
             "in": "query",
             "name": "status",
@@ -13300,7 +13309,7 @@
                 }
               }
             },
-            "description": "CSV in UTF-8 with BOM, separated by ; with CRLF: a header and one line per entry of the period, in the order date, id. The name of the file comes in Content-Disposition."
+            "description": "CSV in UTF-8 with BOM, separated by ; with CRLF: a header and one line per entry of the period, in the order date, id. The name of the file comes in Content-Disposition. It has no category filter: a category sent is ignored and every category comes (GUS-177, C1)."
           },
           "400": {
             "content": {
@@ -13403,6 +13412,15 @@
               "maximum": 100,
               "minimum": 1,
               "type": "number"
+            }
+          },
+          {
+            "description": "Only the entries of this category. One value, lesson included. Omit for every category.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HourEntryCategory"
             }
           },
           {
@@ -18055,6 +18073,15 @@
               "maximum": 100,
               "minimum": 1,
               "type": "number"
+            }
+          },
+          {
+            "description": "Only the entries of this category. One value, lesson included. Omit for every category.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HourEntryCategory"
             }
           }
         ],

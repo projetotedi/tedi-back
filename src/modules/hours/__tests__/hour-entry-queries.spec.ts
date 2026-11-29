@@ -1,7 +1,9 @@
 import "reflect-metadata";
 import { SelectQueryBuilder } from "typeorm";
 import { HourEntry } from "../entities/hour-entry.entity";
+import { HourEntryCategory } from "../enums/hour-entry-category.enum";
 import {
+  applyCategory,
   applyPopulation,
   EVERYONE,
   isNobody,
@@ -32,6 +34,16 @@ describe("hour entry queries", () => {
     expect(builder.andWhere).toHaveBeenCalledWith("entry.person_id IN (:...personIds)", {
       personIds: [ANA],
     });
+  });
+
+  it("restricts to the category, and adds nothing without one", () => {
+    applyCategory(query, undefined);
+    expect(builder.andWhere).not.toHaveBeenCalled();
+
+    applyCategory(query, HourEntryCategory.LESSON);
+    expect(builder.andWhere.mock.calls).toEqual([
+      ["entry.category = :category", { category: "lesson" }],
+    ]);
   });
 
   it("throws for nobody instead of writing IN (), which is not SQL", () => {

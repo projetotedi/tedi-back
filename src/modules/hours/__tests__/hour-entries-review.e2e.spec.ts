@@ -360,6 +360,43 @@ describe("HourEntriesController (e2e)", () => {
       expect(malformed.body.error).toBe("VALIDATION_FAILED");
     });
 
+    it("filters by category, combined with the status and the period (GUS-177)", async () => {
+      await logOwn(memberTech, { date: "2026-03-01" });
+      const anaMeeting = await logOwn(memberTech, { category: "meeting", date: "2026-03-15" });
+      const brunoMeeting = await logOwn(memberTech2, { category: "meeting", date: "2026-04-01" });
+      const approvedMeeting = await logOwn(memberComms, {
+        category: "meeting",
+        date: "2026-03-20",
+      });
+      await validate(coordinator, [approvedMeeting.id]).expect(200);
+      const ids = async (query: Record<string, string>) =>
+        ((await queueOf(coordinator, query).expect(200)).body as QueuePage).data.map(
+          (item) => item.id,
+        );
+
+      expect(await ids({ category: "meeting" })).toEqual([anaMeeting.id, brunoMeeting.id]);
+      expect(await ids({ category: "meeting", from: "2026-03-01", to: "2026-03-31" })).toEqual([
+        anaMeeting.id,
+      ]);
+      expect(await ids({ category: "meeting", status: "approved" })).toEqual([approvedMeeting.id]);
+      expect(await ids({ category: "planning", status: "approved" })).toEqual([]);
+      expect(await ids({ category: "event" })).toEqual([]);
+
+      const invalid = await queueOf(coordinator, { category: "class" }).expect(400);
+      expect(invalid.body).toEqual({
+        statusCode: 400,
+        message: "Bad request.",
+        error: "VALIDATION_FAILED",
+        details: [
+          {
+            field: "category",
+            message:
+              "category must be one of the following values: lesson, planning, event, management, meeting, support, other",
+          },
+        ],
+      });
+    });
+
     it("leaves removed entries out", async () => {
       const kept = await logOwn(memberTech);
       const removed = await logOwn(memberTech);

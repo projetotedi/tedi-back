@@ -19,6 +19,7 @@ query {
   to: 2026-03-31
   page: 1
   limit: 20
+  ~category: planning
   ~search: Ana
 }
 
@@ -28,6 +29,7 @@ docs {
   Escopo: a diretoria vê só os membros do próprio departamento (o departamento atual, do cadastro aprovado); coordenação e superadmin veem todos. Diretor sem departamento recebe a visão vazia (totais zerados, página vazia).
   summary é o mesmo formato de GET /me/hours/summary (byStatus, byCategory, bankMinutes). Os quatro números do card: lançadas = soma de byStatus[*].declaredMinutes; validadas = bankMinutes; pendentes = byStatus[pending].declaredMinutes; ajustadas/rejeitadas = byStatus[adjusted].entries + byStatus[rejected].entries, e os minutos não aceitos = (byStatus[adjusted].declaredMinutes - byStatus[adjusted].validatedMinutes) + byStatus[rejected].declaredMinutes. Lançadas = validadas + pendentes + não aceitas.
   members lista só quem tem lançamento no período, com entries, declaredMinutes, bankMinutes, pendingEntries e pendingMinutes; pendências primeiro (pendingMinutes), depois quem lançou mais (declaredMinutes), depois o id da pessoa. member traz nome e departamento (null para a coordenação sem perfil de membro).
+  ?category (uma categoria, lesson incluída) filtra summary (byStatus, bankMinutes; byCategory mantém as sete, as outras zeradas) e members (só quem tem lançamento da categoria no período, com os totais só dela); combina com período e busca. Categoria fora do enum: 400 VALIDATION_FAILED.
   ?search filtra por nome ou RA, sem diferenciar maiúsculas nem acentos, e filtra também os totais. ?from e ?to (AAAA-MM-DD a partir de 2000-01-01, extremos incluídos), ?page e ?limit (até 100). Lançamentos removidos ficam fora.
   Erros possíveis: 400 VALIDATION_FAILED, 400 INVALID_PERIOD (from depois de to), 401, 403 FORBIDDEN.
 }
