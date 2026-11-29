@@ -76,18 +76,14 @@ export class MemberAttendanceHistoryService {
       departmentIds: member.departmentIds,
     });
     const visibility = reasonVisibilityOf(this.policy, actor);
+    const scheduleConflicts = await this.conflicts.countScheduleConflicts(member.id);
 
     const rows = await this.dataSource
       .getRepository(MemberAttendance)
       .find({ where: { personId: member.id } });
     if (rows.length === 0) {
       return {
-        totals: {
-          present: 0,
-          absent: 0,
-          justifiedAbsences: 0,
-          scheduleConflicts: await this.conflicts.countScheduleConflicts(member.id),
-        },
+        totals: { present: 0, absent: 0, justifiedAbsences: 0, scheduleConflicts },
         items: [],
       };
     }
@@ -117,8 +113,6 @@ export class MemberAttendanceHistoryService {
     ];
     const named = nameIds.length === 0 ? [] : await this.people.findRefsByIds(nameIds);
     const peopleById = new Map(named.map((person) => [person.id, person]));
-
-    const scheduleConflicts = await this.conflicts.countScheduleConflicts(member.id);
 
     return {
       totals: {
