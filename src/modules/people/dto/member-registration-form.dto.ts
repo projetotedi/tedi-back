@@ -25,9 +25,9 @@ import { normalizePhone, PHONE_DIGITS } from "../validators/phone";
  * registration filled in by the person. It is the input contract of
  * MembersService.submitFromInvite.
  *
- * Required: name, ra, personalEmail, birthDate, cpf, phone, institutionalEmail, course,
- * semester, className and the volunteer term (no one signs up without the signed term, QA of
- * 28/11). Address, city, state and department are optional.
+ * Required: name, ra, birthDate, cpf, institutionalEmail, course, semester, className and the
+ * volunteer term (no one signs up without the signed term, QA of 28/11). The personal e-mail, the
+ * phone (both optional since the QA of 28/11), address, city, state and department are optional.
  * CPF, address and phone are personal data (RNF-13/14): never logged, never in events.
  */
 export class MemberRegistrationFormDto {
@@ -50,17 +50,19 @@ export class MemberRegistrationFormDto {
   @MaxLength(20)
   ra!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     type: String,
+    nullable: true,
     maxLength: 200,
     example: "ana.torres@example.com",
     description:
-      "Trimmed and lower-cased. Stored as the e-mail of the person. Unique among people.",
+      'Optional. Trimmed and lower-cased; "" means not informed. Stored as the e-mail of the person. Unique among people.',
   })
+  @IsOptional()
   @Transform(trimLowerToNull)
   @IsEmail()
   @MaxLength(200)
-  personalEmail!: string;
+  personalEmail?: string | null;
 
   @ApiProperty({
     type: String,
@@ -80,14 +82,17 @@ export class MemberRegistrationFormDto {
   @IsCpf()
   cpf!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     type: String,
+    nullable: true,
     example: "(11) 98181-3030",
-    description: "Formatting is stripped; stored as 10 to 13 digits (DDD, optional country code).",
+    description:
+      'Optional. Formatting is stripped; stored as 10 to 13 digits (DDD, optional country code). "" means not informed.',
   })
+  @IsOptional()
   @Transform(normalizePhone)
   @Matches(PHONE_DIGITS, { message: "phone must have 10 to 13 digits" })
-  phone!: string;
+  phone?: string | null;
 
   @ApiPropertyOptional({
     type: String,

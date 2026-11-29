@@ -54,12 +54,12 @@ export class MyProfileController {
    * Edits the own contact and academic data (the "Editar meus dados" modal) and answers the
    * profile as GET /members/me reads it after the write. Nine fields: personalEmail, phone,
    * address, city, state, institutionalEmail, course, semester and className. Omitted keeps; null
-   * clears address, city and state and is a 400 in the others. Name, RA, CPF, birth date,
-   * department, main function, join date, volunteer term, access profile and participation are
-   * not edited here: the whitelist drops them (200, nothing of them is written), and they stay
-   * with coordination (PATCH /members/:id and /access). A body with nothing to change answers 200
-   * without writing. 409 EMAIL_ALREADY_IN_USE carries `details` on `personalEmail`.
-   * Personal data (RNF-13/14): never logged. The CPF only comes masked.
+   * clears personalEmail, phone, address, city and state and is a 400 in the others. Name, RA,
+   * CPF, birth date, department, main function, join date, volunteer term, access profile and
+   * participation are not edited here: the whitelist drops them (200, nothing of them is
+   * written), and they stay with coordination (PATCH /members/:id and /access). A body with
+   * nothing to change answers 200 without writing. 409 EMAIL_ALREADY_IN_USE carries `details` on
+   * `personalEmail`. Personal data (RNF-13/14): never logged. The CPF only comes masked.
    */
   @Patch("me")
   @RequirePermission(Permission.ACCOUNT_MANAGE_OWN)

@@ -27,6 +27,7 @@ const MY_PROFILE_FIELDS = [
   "cpfMasked",
   "department",
   "email",
+  "hasMemberProfile",
   "institutionalEmail",
   "joinedAt",
   "lastLoginAt",
@@ -132,6 +133,7 @@ describe("toMyProfileResponse", () => {
       phone: "11981813030",
       email: "ana.torres@example.com",
       personalEmail: "ana.torres@example.com",
+      hasMemberProfile: true,
       address: "Rua das Acácias, 120, apto 42",
       city: "São Paulo",
       state: "SP",
@@ -201,6 +203,7 @@ describe("toMyProfileResponse", () => {
       birthDate: null,
       phone: null,
       lastLoginAt: PREVIOUS_LOGIN,
+      hasMemberProfile: false,
     });
   });
 
@@ -212,10 +215,15 @@ describe("toMyProfileResponse", () => {
     );
     expect(toMyProfileResponse(person, null, null).personalEmail).toBeNull();
     expect(toMyProfileResponse(person, null, null).email).toBe("ana.torres@example.com");
-    // A member profile of a person with no e-mail has nothing to repeat.
-    expect(toMyProfileResponse(buildPerson({ email: null }), buildProfile(), null)).toMatchObject({
+    // A member profile of a person with no e-mail has nothing to repeat: she is still a member,
+    // and hasMemberProfile says so (the e-mail is optional since the QA of 28/11).
+    expect(
+      toMyProfileResponse(buildPerson({ email: null, phone: null }), buildProfile(), null),
+    ).toMatchObject({
       email: null,
       personalEmail: null,
+      phone: null,
+      hasMemberProfile: true,
     });
   });
 

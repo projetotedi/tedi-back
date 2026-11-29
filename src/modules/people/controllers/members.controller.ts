@@ -134,10 +134,10 @@ export class MembersController {
   }
 
   /**
-   * Edits the data of a member (the "Editar membro" modal): omitted keeps, null clears address,
-   * city and state; the volunteer term is replaced, never erased. The access profile and the
-   * access stay in /access. A director edits only members of the own department and cannot move
-   * them to another one. Answers the member record, like GET /members/:id.
+   * Edits the data of a member (the "Editar membro" modal): omitted keeps, null clears email,
+   * phone, address, city and state; the volunteer term is replaced, never erased. The access
+   * profile and the access stay in /access. A director edits only members of the own department
+   * and cannot move them to another one. Answers the member record, like GET /members/:id.
    */
   @Patch(":id")
   @RequirePermission(Permission.MEMBERS_EDIT)

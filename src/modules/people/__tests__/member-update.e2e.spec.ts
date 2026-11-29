@@ -433,6 +433,20 @@ describe("PATCH /members/:id (e2e)", () => {
     });
   });
 
+  it("clears the personal e-mail and the phone with null, and edits a member who signed up without them (200)", async () => {
+    const personId = await registerMember(applicant(1));
+
+    const cleared = await update(personId, coordinator, { email: null, phone: null }).expect(200);
+    expect(cleared.body).toMatchObject({ email: null, phone: null, name: "Membro 1" });
+    expect(await memberRow(personId)).toMatchObject({ email: null, phone: null });
+
+    const withoutContact = await registerMember(
+      applicant(2, { personalEmail: undefined, phone: undefined }),
+    );
+    const res = await update(withoutContact, coordinator, { course: "Engenharia" }).expect(200);
+    expect(res.body).toMatchObject({ course: "Engenharia", email: null, phone: null });
+  });
+
   it("superadmin edits a member (200)", async () => {
     const personId = await registerMember(applicant(1));
 

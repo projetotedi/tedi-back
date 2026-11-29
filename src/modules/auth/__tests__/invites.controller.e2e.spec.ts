@@ -747,6 +747,30 @@ describe("InvitesController (e2e)", () => {
       await request(app.getHttpServer()).get(`/auth/invites/${token}`).expect(200);
     });
 
+    it("204 for a registration without personal e-mail nor phone: both stay null, and a second one without them does not conflict", async () => {
+      const coord = await createCoordinator();
+
+      for (const ra of ["a2210001", "a2210002"]) {
+        const token = await createInviteToken(coord);
+        await request(app.getHttpServer())
+          .post("/auth/invites/accept")
+          .send({
+            token,
+            password: "Senha@123",
+            registration: buildRegistration({ ra, personalEmail: undefined, phone: "" }),
+          })
+          .expect(204);
+      }
+
+      const people = (await dataSource.query(
+        "SELECT ra, email, phone FROM people WHERE ra IN ('a2210001', 'a2210002') ORDER BY ra",
+      )) as Array<{ ra: string; email: string | null; phone: string | null }>;
+      expect(people).toEqual([
+        { ra: "a2210001", email: null, phone: null },
+        { ra: "a2210002", email: null, phone: null },
+      ]);
+    });
+
     it.each([
       ["without the volunteer term", undefined],
       ["with a blank volunteer term", "   "],

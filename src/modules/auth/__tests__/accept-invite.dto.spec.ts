@@ -96,10 +96,8 @@ describe("AcceptInviteDto (through the global ValidationPipe)", () => {
       [
         "registration.name",
         "registration.ra",
-        "registration.personalEmail",
         "registration.birthDate",
         "registration.cpf",
-        "registration.phone",
         "registration.institutionalEmail",
         "registration.course",
         "registration.semester",

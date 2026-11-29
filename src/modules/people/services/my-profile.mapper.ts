@@ -16,7 +16,9 @@ export type PersonWithRole = Person & { role: Role };
  *
  *  - `cpfMasked` is the only way the CPF leaves here (RNF-14); the full CPF has no key at all.
  *  - `personalEmail` is Person.email (ARCHITECTURE section 11.1) and only exists together with
- *    a member profile, so a person without one gets null there while `email` keeps the value.
+ *    a member profile, so a person without one gets null there while `email` keeps the value. It
+ *    is null for a member without e-mail too (optional since the QA of 28/11), so whether the
+ *    person is a member is said by `hasMemberProfile`, never deduced from it.
  *  - `lastLoginAt` is the login BEFORE the current one (`previousLoginAt`): read after the login
  *    of the current session, `lastLoginAt` of the Person would be the login that just happened.
  */
@@ -34,6 +36,7 @@ export function toMyProfileResponse(
     phone: person.phone,
     email: person.email,
     personalEmail: profile === null ? null : person.email,
+    hasMemberProfile: profile !== null,
     address: profile?.address ?? null,
     city: profile?.city ?? null,
     state: profile?.state ?? null,

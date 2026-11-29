@@ -6,7 +6,7 @@ import {
   PickType,
 } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
-import { IsEmail, IsUUID, MaxLength, ValidateIf } from "class-validator";
+import { IsEmail, IsOptional, IsUUID, MaxLength, ValidateIf } from "class-validator";
 import { trimLowerToNull } from "@shared/dto/transforms";
 import { ApproveMemberRegistrationDto } from "./approve-member-registration.dto";
 import { MemberRegistrationFormDto } from "./member-registration-form.dto";
@@ -20,6 +20,10 @@ import { MemberRegistrationFormDto } from "./member-registration-form.dto";
  * keep, never null" here: a term that exists is replaced, never erased; a member approved without
  * one (the backfill, a sign-up before the term was required) keeps none until someone sends it.
  *
+ * The personal e-mail and the phone are optional at sign-up (QA of 28/11), so null clears them
+ * here too: a member who signed up without them edits any other field without being asked for
+ * them.
+ *
  * `email` (the personal e-mail, Person.email) and `departmentId` are declared here: the sign-up
  * names the e-mail `personalEmail`, while the member record answers `email`; and the inherited
  * `departmentId` would take null. role, accessEnabled and the participation are not here: the
@@ -27,7 +31,7 @@ import { MemberRegistrationFormDto } from "./member-registration-form.dto";
  */
 @ApiSchema({
   description:
-    "Every field is optional: omit to keep. Null clears address, city and state; every other field is never null (the volunteer term is replaced, never erased). The access profile (role) and the access are not edited here: see PATCH /access/:id/role and /enabled.",
+    "Every field is optional: omit to keep. Null clears email, phone, address, city and state; every other field is never null (the volunteer term is replaced, never erased). The access profile (role) and the access are not edited here: see PATCH /access/:id/role and /enabled.",
 })
 export class UpdateMemberDto extends PartialType(
   IntersectionType(
@@ -52,16 +56,17 @@ export class UpdateMemberDto extends PartialType(
 ) {
   @ApiPropertyOptional({
     type: String,
+    nullable: true,
     maxLength: 200,
     example: "ana.torres@example.com",
     description:
-      "Personal e-mail. Omit to keep. Never null. Trimmed and lower-cased; unique among people (409 EMAIL_ALREADY_IN_USE).",
+      "Personal e-mail. Omit to keep; null (or blank) clears it. Trimmed and lower-cased; unique among people (409 EMAIL_ALREADY_IN_USE).",
   })
-  @ValidateIf((_, value) => value !== undefined)
+  @IsOptional()
   @Transform(trimLowerToNull)
   @IsEmail()
   @MaxLength(200)
-  email?: string;
+  email?: string | null;
 
   @ApiPropertyOptional({
     type: String,

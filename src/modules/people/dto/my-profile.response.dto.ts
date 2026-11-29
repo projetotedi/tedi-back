@@ -51,11 +51,19 @@ export class MyProfileResponseDto {
     type: String,
     nullable: true,
     example: "ana.torres@example.com",
-    description: `Personal e-mail of the member registration (the same value as email). ${WITHOUT_MEMBER_PROFILE}`,
+    description: `Personal e-mail of the member registration (the same value as email). ${WITHOUT_MEMBER_PROFILE} Null too for a member who did not inform one (optional since the QA of 28/11): whether the person is a member is hasMemberProfile, never this field.`,
   })
   personalEmail!: string | null;
 
   // Member profile
+
+  @ApiProperty({
+    type: Boolean,
+    example: true,
+    description:
+      "Whether the person has a member profile: true for a member (whose own data PATCH /members/me edits), false for the seeded admin and the coordinators without one. When false, every member field is null.",
+  })
+  hasMemberProfile!: boolean;
 
   @ApiProperty({
     type: String,
