@@ -5874,10 +5874,9 @@
             "nullable": true
           },
           "volunteerTermUrl": {
-            "description": "Link to the volunteer term in Drive (RF-011). HTTPS only.",
+            "description": "Link to the signed volunteer term in Drive (RF-011). HTTPS only. Required: no one signs up without it.",
             "example": "https://drive.google.com/file/d/exemplo/view",
             "maxLength": 500,
-            "nullable": true,
             "type": "string"
           }
         },
@@ -5891,7 +5890,8 @@
           "institutionalEmail",
           "course",
           "semester",
-          "className"
+          "className",
+          "volunteerTermUrl"
         ],
         "type": "object"
       },
@@ -8061,7 +8061,7 @@
         "type": "object"
       },
       "UpdateMemberDto": {
-        "description": "Every field is optional: omit to keep. Null clears address, city, state and volunteerTermUrl; every other field is never null. The access profile (role) and the access are not edited here: see PATCH /access/:id/role and /enabled.",
+        "description": "Every field is optional: omit to keep. Null clears address, city and state; every other field is never null (the volunteer term is replaced, never erased). The access profile (role) and the access are not edited here: see PATCH /access/:id/role and /enabled.",
         "properties": {
           "address": {
             "example": "Rua das Acácias, 120, apto 42",
@@ -8159,10 +8159,9 @@
             "nullable": true
           },
           "volunteerTermUrl": {
-            "description": "Link to the volunteer term in Drive (RF-011). HTTPS only.",
+            "description": "Link to the signed volunteer term in Drive (RF-011). HTTPS only. Required: no one signs up without it.",
             "example": "https://drive.google.com/file/d/exemplo/view",
             "maxLength": 500,
-            "nullable": true,
             "type": "string"
           }
         },
