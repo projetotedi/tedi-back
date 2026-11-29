@@ -373,6 +373,20 @@ describe("Enrollments (e2e)", () => {
       expect(await countActive(classId)).toBe(15);
     });
 
+    it("answers scheduleConflicts [] without the lessons module, also for a student who has another active class", async () => {
+      const ana = await student("Ana Souza");
+      await enrollOne(await addClass("INFO-B"), ana);
+
+      // The other active class makes the enrollment ask the port of the lessons, which has no
+      // reader registered here (no LessonsModule): no slot, no conflict, and the enrollment goes on.
+      const res = await postEnrollments(classId, director, { studentIds: [ana] }).expect(201);
+      const body = res.body as EnrollBody;
+
+      expect(body.enrolled.map((item) => item.student.id)).toEqual([ana]);
+      expect(body.scheduleConflicts).toEqual([]);
+      expect(await countActive(classId)).toBe(1);
+    });
+
     it("CA1: enrolling 3 students in a class with 2 seats left answers 409 CLASS_FULL and writes none of them", async () => {
       await enrollMany(classId, 13);
       const ids = [await student("Ana"), await student("Bruno"), await student("Carla")];
