@@ -109,44 +109,47 @@ describe("enrollment response mapper", () => {
   });
 
   it("summarizes completedCourses one per course with the latest statusChangedAt, in completedAt and name order", () => {
-    const summary = summarizeStudentEnrollments([
-      historyItem(
-        "e1",
-        EnrollmentStatus.COMPLETED,
-        BASIC,
-        "2025-06-30",
-        "2025-03-01T13:00:00.000Z",
-      ),
-      // Básica completed again later: the latest date is the one that counts.
-      historyItem(
-        "e2",
-        EnrollmentStatus.COMPLETED,
-        BASIC,
-        "2025-12-12",
-        "2025-08-04T13:00:00.000Z",
-      ),
-      historyItem(
-        "e3",
-        EnrollmentStatus.COMPLETED,
-        SMARTPHONES,
-        "2025-12-12",
-        "2025-08-05T13:00:00.000Z",
-      ),
-      historyItem(
-        "e4",
-        EnrollmentStatus.COMPLETED,
-        ACCESS,
-        "2025-07-01",
-        "2025-03-02T13:00:00.000Z",
-      ),
-      historyItem(
-        "e5",
-        EnrollmentStatus.DROPPED,
-        SMARTPHONES,
-        "2026-04-01",
-        "2026-03-03T13:00:00.000Z",
-      ),
-    ]);
+    const summary = summarizeStudentEnrollments(
+      [
+        historyItem(
+          "e1",
+          EnrollmentStatus.COMPLETED,
+          BASIC,
+          "2025-06-30",
+          "2025-03-01T13:00:00.000Z",
+        ),
+        // Básica completed again later: the latest date is the one that counts.
+        historyItem(
+          "e2",
+          EnrollmentStatus.COMPLETED,
+          BASIC,
+          "2025-12-12",
+          "2025-08-04T13:00:00.000Z",
+        ),
+        historyItem(
+          "e3",
+          EnrollmentStatus.COMPLETED,
+          SMARTPHONES,
+          "2025-12-12",
+          "2025-08-05T13:00:00.000Z",
+        ),
+        historyItem(
+          "e4",
+          EnrollmentStatus.COMPLETED,
+          ACCESS,
+          "2025-07-01",
+          "2025-03-02T13:00:00.000Z",
+        ),
+        historyItem(
+          "e5",
+          EnrollmentStatus.DROPPED,
+          SMARTPHONES,
+          "2026-04-01",
+          "2026-03-03T13:00:00.000Z",
+        ),
+      ],
+      null,
+    );
 
     // Same day: by name. An archived course still counts as completed.
     expect(summary.completedCourses).toEqual([
@@ -157,33 +160,75 @@ describe("enrollment response mapper", () => {
   });
 
   it("counts activeClasses and answers firstEnrollmentAt as the earliest enrolledAt, or null without enrollments", () => {
-    const summary = summarizeStudentEnrollments([
-      historyItem(
-        "e1",
-        EnrollmentStatus.ACTIVE,
-        SMARTPHONES,
-        "2026-03-03",
-        "2026-03-03T13:00:00.000Z",
-      ),
-      historyItem("e2", EnrollmentStatus.ACTIVE, ACCESS, "2026-03-04", "2026-03-04T13:00:00.000Z"),
-      historyItem(
-        "e3",
-        EnrollmentStatus.COMPLETED,
-        BASIC,
-        "2025-12-12",
-        "2025-08-04T13:00:00.000Z",
-      ),
-      historyItem("e4", EnrollmentStatus.DROPPED, BASIC, "2025-04-01", "2025-03-01T13:00:00.000Z"),
-    ]);
+    const summary = summarizeStudentEnrollments(
+      [
+        historyItem(
+          "e1",
+          EnrollmentStatus.ACTIVE,
+          SMARTPHONES,
+          "2026-03-03",
+          "2026-03-03T13:00:00.000Z",
+        ),
+        historyItem(
+          "e2",
+          EnrollmentStatus.ACTIVE,
+          ACCESS,
+          "2026-03-04",
+          "2026-03-04T13:00:00.000Z",
+        ),
+        historyItem(
+          "e3",
+          EnrollmentStatus.COMPLETED,
+          BASIC,
+          "2025-12-12",
+          "2025-08-04T13:00:00.000Z",
+        ),
+        historyItem(
+          "e4",
+          EnrollmentStatus.DROPPED,
+          BASIC,
+          "2025-04-01",
+          "2025-03-01T13:00:00.000Z",
+        ),
+      ],
+      null,
+    );
 
     expect(summary.activeClasses).toBe(2);
     expect(summary.firstEnrollmentAt).toEqual(new Date("2025-03-01T13:00:00.000Z"));
 
-    expect(summarizeStudentEnrollments([])).toEqual({
+    expect(summarizeStudentEnrollments([], null)).toEqual({
       activeClasses: 0,
       completedCourses: [],
       firstEnrollmentAt: null,
+      attendanceRate: null,
     });
+  });
+
+  it("answers the overall attendanceRate it is given in the summary, never the mean of the rates of the items", () => {
+    const items = [
+      toStudentEnrollmentItem(
+        historyRow("e1", EnrollmentStatus.ACTIVE, BASIC, "2026-03-03", "2026-03-03T13:00:00.000Z"),
+        BASIC,
+        0.67,
+      ),
+      toStudentEnrollmentItem(
+        historyRow(
+          "e2",
+          EnrollmentStatus.COMPLETED,
+          SMARTPHONES,
+          "2025-12-12",
+          "2025-08-04T13:00:00.000Z",
+        ),
+        SMARTPHONES,
+        1,
+      ),
+    ];
+
+    // The items read 0.67 and 1 (a mean of about 0.83): the overall rate comes from the sums.
+    expect(summarizeStudentEnrollments(items, 0.9).attendanceRate).toBe(0.9);
+    expect(summarizeStudentEnrollments(items, 0).attendanceRate).toBe(0);
+    expect(summarizeStudentEnrollments(items, null).attendanceRate).toBeNull();
   });
 
   it("projects the history item with its class, its edition and the course of the class", () => {

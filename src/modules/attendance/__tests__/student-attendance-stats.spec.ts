@@ -1,5 +1,10 @@
 import { StudentAttendanceStatus } from "../enums/student-attendance-status.enum";
-import { attendanceRatesOf, rateOf, rollCallCountsOf } from "../services/student-attendance-stats";
+import {
+  attendanceRatesOf,
+  overallAttendanceRateOf,
+  rateOf,
+  rollCallCountsOf,
+} from "../services/student-attendance-stats";
 
 const CLASS_A = "01999a3e-7c1b-7000-8000-0000000000c1";
 const CLASS_B = "01999a3e-7c1b-7000-8000-0000000000c2";
@@ -84,6 +89,73 @@ describe("attendanceRatesOf", () => {
 
     expect(() =>
       attendanceRatesOf([unknown as unknown as ReturnType<typeof recorded>], new Set()),
+    ).toThrow("Unknown student attendance status");
+  });
+});
+
+describe("overallAttendanceRateOf", () => {
+  it("CA1: sums the presences and the roll calls of every enrollment: 9 of 10 is 0.9, not the mean of their rates", () => {
+    const rows = [
+      recorded(ANA, LESSON_1, PRESENT),
+      recorded(ANA, LESSON_2, PRESENT),
+      recorded(ANA, LESSON_3, ABSENT),
+      ...Array.from({ length: 7 }, (_, index) => recorded(BRUNO, `lesson-b${index}`, PRESENT)),
+    ];
+
+    // The enrollments read 0.67 and 1: their mean would be about 0.83.
+    expect(attendanceRatesOf(rows, new Set())).toEqual(
+      new Map([
+        [ANA, 0.67],
+        [BRUNO, 1],
+      ]),
+    );
+    expect(overallAttendanceRateOf(rows, new Set())).toBe(0.9);
+  });
+
+  it("counts a justified absence as an absence and leaves out the roll calls of cancelled lessons", () => {
+    // The justification is a column of its own: the row says absent, and that is what counts.
+    const rows = [
+      recorded(ANA, LESSON_1, PRESENT),
+      recorded(ANA, LESSON_2, ABSENT),
+      recorded(BRUNO, LESSON_2, PRESENT),
+      recorded(BRUNO, LESSON_3, ABSENT),
+    ];
+
+    expect(overallAttendanceRateOf(rows, new Set([LESSON_3]))).toBe(0.67);
+    expect(overallAttendanceRateOf(rows, new Set())).toBe(0.5);
+  });
+
+  it("rounds once over the sums, with two decimals: 2 of 3 is 0.67 even when the enrollments read 1 and 0.5", () => {
+    const rows = [
+      recorded(ANA, LESSON_1, PRESENT),
+      recorded(BRUNO, LESSON_2, PRESENT),
+      recorded(BRUNO, LESSON_3, ABSENT),
+    ];
+
+    expect(attendanceRatesOf(rows, new Set())).toEqual(
+      new Map([
+        [ANA, 1],
+        [BRUNO, 0.5],
+      ]),
+    );
+    expect(overallAttendanceRateOf(rows, new Set())).toBe(0.67);
+  });
+
+  it("CA2: answers null without any recorded roll call, or with only roll calls of cancelled lessons", () => {
+    expect(overallAttendanceRateOf([], new Set())).toBeNull();
+    expect(
+      overallAttendanceRateOf(
+        [recorded(ANA, LESSON_1, PRESENT), recorded(BRUNO, LESSON_1, ABSENT)],
+        new Set([LESSON_1]),
+      ),
+    ).toBeNull();
+  });
+
+  it("throws on a status it does not know instead of counting it", () => {
+    const unknown = { enrollmentId: ANA, lessonId: LESSON_1, status: "late" };
+
+    expect(() =>
+      overallAttendanceRateOf([unknown as unknown as ReturnType<typeof recorded>], new Set()),
     ).toThrow("Unknown student attendance status");
   });
 });

@@ -22,7 +22,10 @@ import { SchoolClass } from "../entities/class.entity";
 import { EnrollmentStatus } from "../enums/enrollment-status.enum";
 import { StudentEnrollmentSituation } from "../enums/student-enrollment-situation.enum";
 import { classNotFound } from "./classes.service";
-import { EnrollmentAttendanceRegistry } from "./enrollment-attendance.registry";
+import {
+  EnrollmentAttendanceRegistry,
+  HistoryAttendanceRates,
+} from "./enrollment-attendance.registry";
 import {
   ClassEnrollmentRow,
   EnrollmentClassRow,
@@ -51,7 +54,8 @@ interface CurrentClassRow extends EnrollmentClassRow {
  *
  * The `attendanceRate` of the list of a class and of the history of a student comes from the
  * attendance (GUS-166), through the port `EnrollmentAttendanceRegistry`: ONE call per page or per
- * history, with the ids of its enrollments, and none for an empty one.
+ * history, with the ids of its enrollments, and none for an empty one. The history gets
+ * summary.attendanceRate, the overall one, from the same call (GUS-202).
  */
 @Injectable()
 export class EnrollmentListingService {
@@ -162,8 +166,9 @@ export class EnrollmentListingService {
    * The enrollment history of a student (RF-031): every enrollment that is not removed, archived
    * classes included (a removed class is left out, the rule of `currentClasses`), the newest first (`enrolledAt`, then id), each with its class and the course
    * of the class (read in one call to the catalog), and the summary derived from them (RN-16: the
-   * completed courses come from the completed enrollments, no table of their own). Not paginated:
-   * a student has tens of enrollments.
+   * completed courses come from the completed enrollments, no table of their own), with
+   * summary.attendanceRate, the overall one, from the same call as the rates of the items (GUS-202).
+   * Not paginated: a student has tens of enrollments.
    *
    * 404 STUDENT_NOT_FOUND for an id that is not a student (no profile, removed, malformed); an
    * archived student answers 200.
@@ -190,16 +195,16 @@ export class EnrollmentListingService {
       ...new Set(rows.map((row) => row.courseId)),
     ]);
     const coursesById = new Map(courses.map((course) => [course.id, course]));
-    const rates = await this.attendanceRatesOf(rows.map((row) => row.id));
+    const attendance = await this.historyAttendanceRatesOf(rows.map((row) => row.id));
 
     const enrollments = rows.map((row) =>
       toStudentEnrollmentItem(
         row,
         this.courseOf(coursesById, row.courseId),
-        rates.get(row.id) ?? null,
+        attendance.byEnrollment.get(row.id) ?? null,
       ),
     );
-    return { enrollments, summary: summarizeStudentEnrollments(enrollments) };
+    return { enrollments, summary: summarizeStudentEnrollments(enrollments, attendance.overall) };
   }
 
   /**
@@ -313,6 +318,18 @@ export class EnrollmentListingService {
     if (enrollmentIds.length === 0) return new Map();
 
     return this.attendance.attendanceRates(enrollmentIds);
+  }
+
+  /**
+   * The rate of each enrollment of the history and the overall one, in ONE call to the port; no
+   * enrollment, no call (no rate, and an overall null).
+   */
+  private async historyAttendanceRatesOf(
+    enrollmentIds: readonly string[],
+  ): Promise<HistoryAttendanceRates> {
+    if (enrollmentIds.length === 0) return { byEnrollment: new Map(), overall: null };
+
+    return this.attendance.historyAttendanceRates(enrollmentIds);
   }
 
   /** The enrollment of a student of the page: the page only has the students of these rows. */

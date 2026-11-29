@@ -130,10 +130,13 @@ export function toStudentEnrollmentItem(
  * `activeClasses`, the active enrollments; `completedCourses`, one per course with a completed
  * enrollment (RN-16), with the latest `statusChangedAt` of that course as `completedAt`
  * ("YYYY-MM-DD" strings compare as dates), by `completedAt` and then name; and
- * `firstEnrollmentAt`, the earliest `enrolledAt`, or null.
+ * `firstEnrollmentAt`, the earliest `enrolledAt`, or null. `attendanceRate`, the overall one
+ * (GUS-202), comes ready from the caller and has no default: it does not come from the items, whose
+ * rates are rounded and each of a number of roll calls of its own.
  */
 export function summarizeStudentEnrollments(
   items: readonly StudentEnrollmentItemResponseDto[],
+  attendanceRate: number | null,
 ): StudentEnrollmentsSummaryResponseDto {
   const completedByCourse = new Map<string, CompletedCourseResponseDto>();
   for (const item of items) {
@@ -164,5 +167,6 @@ export function summarizeStudentEnrollments(
     activeClasses: items.filter((item) => item.status === EnrollmentStatus.ACTIVE).length,
     completedCourses,
     firstEnrollmentAt,
+    attendanceRate,
   };
 }

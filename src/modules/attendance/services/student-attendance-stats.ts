@@ -78,16 +78,11 @@ export function rateOf(present: number, recorded: number): number {
   return Math.round((present * 100) / recorded) / 100;
 }
 
-/**
- * The attendance rate of each enrollment (pure, F6.3, GUS-166, S14): its presences over its roll
- * calls recorded in lessons that were not cancelled. A justified absence is an absence; a lesson
- * cancelled after the roll call leaves both sides. An enrollment left without any recorded roll call
- * is not in the map: its rate is null, not 0.
- */
-export function attendanceRatesOf(
+/** The presences and the recorded roll calls of each enrollment, cancelled lessons left out (S14). */
+function tallyByEnrollment(
   rows: readonly RecordedAttendance[],
   cancelledLessonIds: ReadonlySet<string>,
-): Map<string, number> {
+): Map<string, { present: number; recorded: number }> {
   const tally = new Map<string, { present: number; recorded: number }>();
   for (const row of rows) {
     if (cancelledLessonIds.has(row.lessonId)) continue;
@@ -107,11 +102,42 @@ export function attendanceRatesOf(
     counts.recorded += 1;
     tally.set(row.enrollmentId, counts);
   }
+  return tally;
+}
 
+/**
+ * The attendance rate of each enrollment (pure, F6.3, GUS-166, S14): its presences over its roll
+ * calls recorded in lessons that were not cancelled. A justified absence is an absence; a lesson
+ * cancelled after the roll call leaves both sides. An enrollment left without any recorded roll call
+ * is not in the map: its rate is null, not 0.
+ */
+export function attendanceRatesOf(
+  rows: readonly RecordedAttendance[],
+  cancelledLessonIds: ReadonlySet<string>,
+): Map<string, number> {
   return new Map(
-    [...tally].map(([enrollmentId, counts]) => [
+    [...tallyByEnrollment(rows, cancelledLessonIds)].map(([enrollmentId, counts]) => [
       enrollmentId,
       rateOf(counts.present, counts.recorded),
     ]),
   );
+}
+
+/**
+ * The overall attendance rate of the enrollments (pure, F6.3, GUS-202): the presences of all of them
+ * summed over their roll calls recorded in lessons that were not cancelled, summed too, with the rule
+ * of S14 and rounded once over the sums by `rateOf`; never the mean of the rates of the enrollments,
+ * which have their own number of roll calls and come rounded. Null without any recorded roll call.
+ */
+export function overallAttendanceRateOf(
+  rows: readonly RecordedAttendance[],
+  cancelledLessonIds: ReadonlySet<string>,
+): number | null {
+  let present = 0;
+  let recorded = 0;
+  for (const counts of tallyByEnrollment(rows, cancelledLessonIds).values()) {
+    present += counts.present;
+    recorded += counts.recorded;
+  }
+  return recorded === 0 ? null : rateOf(present, recorded);
 }
