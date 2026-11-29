@@ -2569,6 +2569,13 @@
             },
             "type": "array"
           },
+          "scheduleConflicts": {
+            "description": "A warning, not a refusal (RN-19): one item per enrolled student and other active class of hers (active enrollment; class not archived, planned or in_progress) with a non-cancelled lesson on the same day and at an overlapping time as a lesson of this class, from today on in America/Sao_Paulo. Lessons that only touch (one ends when the other starts) do not conflict. In the order of the body, then of the edition (most recent first), the code of the class ignoring case and its id.",
+            "items": {
+              "$ref": "#/components/schemas/EnrollmentScheduleConflictResponseDto"
+            },
+            "type": "array"
+          },
           "skipped": {
             "description": "The students left out because they already have an enrollment in the class.",
             "items": {
@@ -2587,7 +2594,8 @@
         "required": [
           "enrolled",
           "skipped",
-          "warnings"
+          "warnings",
+          "scheduleConflicts"
         ],
         "type": "object"
       },
@@ -2675,6 +2683,30 @@
           "enrolledAt",
           "statusChangedAt",
           "statusReason"
+        ],
+        "type": "object"
+      },
+      "EnrollmentScheduleConflictResponseDto": {
+        "properties": {
+          "class": {
+            "$ref": "#/components/schemas/EnrollmentClassRefResponseDto"
+          },
+          "firstConflictDate": {
+            "description": "The first day, from today on in America/Sao_Paulo, on which a lesson of that class overlaps a lesson of the class of the enrollment, YYYY-MM-DD.",
+            "example": "2026-04-22",
+            "format": "date",
+            "type": "string"
+          },
+          "studentId": {
+            "example": "01999a3e-7c1b-7000-8000-000000000001",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "studentId",
+          "class",
+          "firstConflictDate"
         ],
         "type": "object"
       },
