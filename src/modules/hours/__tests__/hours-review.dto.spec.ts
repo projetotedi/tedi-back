@@ -143,8 +143,8 @@ describe("query DTOs", () => {
     expect((await check(HoursOverviewQueryDto, { to: "2026-02-30" })).fields).toEqual(["to"]);
   });
 
-  it("accepts one category of the enum, lesson included, and rejects any other value (HoursBankQueryDto, HoursOverviewQueryDto)", async () => {
-    for (const dto of [HoursBankQueryDto, HoursOverviewQueryDto]) {
+  it("accepts one category of the enum, lesson included, and rejects any other value (HoursBankQueryDto, HoursOverviewQueryDto, ListHourEntriesQueryDto)", async () => {
+    for (const dto of [HoursBankQueryDto, HoursOverviewQueryDto, ListHourEntriesQueryDto]) {
       for (const category of Object.values(HourEntryCategory)) {
         const { instance, fields } = await check(dto, { category });
         expect(fields).toEqual([]);

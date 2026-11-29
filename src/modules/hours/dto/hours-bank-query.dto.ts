@@ -12,7 +12,7 @@ export class HoursBankQueryDto extends HoursPageQueryDto {
     enum: HourEntryCategory,
     enumName: "HourEntryCategory",
     description:
-      "Only the entries of this category, in the totals and in the lists of the answer. One value, lesson included. Omit for every category.",
+      "Only the entries of this category. One value, lesson included. Omit for every category.",
   })
   @IsOptional()
   @IsEnum(HourEntryCategory)

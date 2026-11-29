@@ -12758,7 +12758,7 @@
             }
           },
           {
-            "description": "Only the entries of this category, in the totals and in the lists of the answer. One value, lesson included. Omit for every category.",
+            "description": "Only the entries of this category. One value, lesson included. Omit for every category.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -13309,7 +13309,7 @@
                 }
               }
             },
-            "description": "CSV in UTF-8 with BOM, separated by ; with CRLF: a header and one line per entry of the period, in the order date, id. The name of the file comes in Content-Disposition."
+            "description": "CSV in UTF-8 with BOM, separated by ; with CRLF: a header and one line per entry of the period, in the order date, id. The name of the file comes in Content-Disposition. It has no category filter: a category sent is ignored and every category comes (GUS-177, C1)."
           },
           "400": {
             "content": {
@@ -13415,7 +13415,7 @@
             }
           },
           {
-            "description": "Only the entries of this category, in the totals and in the lists of the answer. One value, lesson included. Omit for every category.",
+            "description": "Only the entries of this category. One value, lesson included. Omit for every category.",
             "in": "query",
             "name": "category",
             "required": false,
@@ -18076,7 +18076,7 @@
             }
           },
           {
-            "description": "Only the entries of this category, in the totals and in the lists of the answer. One value, lesson included. Omit for every category.",
+            "description": "Only the entries of this category. One value, lesson included. Omit for every category.",
             "in": "query",
             "name": "category",
             "required": false,
