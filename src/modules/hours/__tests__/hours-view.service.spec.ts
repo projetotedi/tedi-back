@@ -594,6 +594,25 @@ describe("HoursViewService", () => {
       expect(builder.limit).toHaveBeenCalledWith(10);
     });
 
+    it("filters by category, after the period and inside the population", async () => {
+      scope.populationOf.mockResolvedValue(peoplePopulation([ANA, BRUNO]));
+
+      await service.listEntries(DIRECTOR, {
+        category: HourEntryCategory.MEETING,
+        personId: ANA,
+        from: "2026-03-01",
+        to: "2026-03-31",
+      });
+
+      expect(builder.andWhere.mock.calls).toEqual([
+        ["entry.date >= :from", { from: "2026-03-01" }],
+        ["entry.date <= :to", { to: "2026-03-31" }],
+        ["entry.category = :category", { category: "meeting" }],
+        ["entry.person_id IN (:...personIds)", { personIds: [ANA, BRUNO] }],
+        ["entry.person_id = :personId", { personId: ANA }],
+      ]);
+    });
+
     it("answers an empty page without querying when the population is nobody", async () => {
       scope.populationOf.mockResolvedValue(peoplePopulation([]));
 

@@ -12758,6 +12758,15 @@
             }
           },
           {
+            "description": "Only the entries of this category, in the totals and in the lists of the answer. One value, lesson included. Omit for every category.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/HourEntryCategory"
+            }
+          },
+          {
             "description": "Only the entries with this status. One value; pending when omitted.",
             "in": "query",
             "name": "status",

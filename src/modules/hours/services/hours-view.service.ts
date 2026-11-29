@@ -184,9 +184,9 @@ export class HoursViewService {
   /**
    * `GET /hour-entries`: the queue of validation (F7.3). The entries of one status (pending by
    * default) of the members the actor reads with hours.viewOthers, the oldest day first, each with
-   * whose it is. Filters by person and period. The entries of the actor herself come too (she
-   * cannot review them: 409 SELF_REVIEW_NOT_ALLOWED). 400 INVALID_PERIOD before querying; nobody in
-   * the scope answers an empty page without querying.
+   * whose it is. Filters by person, period and category (GUS-177). The entries of the actor herself
+   * come too (she cannot review them: 409 SELF_REVIEW_NOT_ALLOWED). 400 INVALID_PERIOD before
+   * querying; nobody in the scope answers an empty page without querying.
    */
   async listEntries(
     actor: AuthUser,
@@ -202,6 +202,7 @@ export class HoursViewService {
       status: query.status ?? HourEntryStatus.PENDING,
     });
     applyPeriod(builder, query);
+    applyCategory(builder, query.category);
     applyPopulation(builder, population);
     if (query.personId !== undefined) {
       builder.andWhere("entry.person_id = :personId", { personId: query.personId });

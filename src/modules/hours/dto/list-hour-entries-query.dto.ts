@@ -1,10 +1,12 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { IsEnum, IsOptional, IsUUID } from "class-validator";
 import { HourEntryStatus } from "../enums/hour-entry-status.enum";
-import { HoursPageQueryDto } from "./hours-page-query.dto";
+import { HoursBankQueryDto } from "./hours-bank-query.dto";
 
-/** Query parameters for GET /hour-entries: the queue of validation, a period and a page. */
-export class ListHourEntriesQueryDto extends HoursPageQueryDto {
+/**
+ * Query parameters for GET /hour-entries: the queue of validation, a period, a page and a category.
+ */
+export class ListHourEntriesQueryDto extends HoursBankQueryDto {
   @ApiPropertyOptional({
     enum: HourEntryStatus,
     enumName: "HourEntryStatus",
