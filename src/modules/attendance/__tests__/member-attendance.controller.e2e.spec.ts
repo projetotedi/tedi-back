@@ -1666,7 +1666,11 @@ describe("member attendance routes (e2e)", () => {
       expect(corrected.status).toBe(200);
       expect([200, 409]).toContain(justified.status);
       if (justified.status === 409) {
-        expect(justified.body).toMatchObject({ error: "MEMBER_ATTENDANCE_NOT_ABSENT" });
+        expect(justified.body).toEqual({
+          statusCode: 409,
+          error: "MEMBER_ATTENDANCE_NOT_ABSENT",
+          message: "Only an absence can be justified.",
+        });
       }
       expect(await justificationColumnsOf(attendanceId)).toMatchObject({
         status: "present",
