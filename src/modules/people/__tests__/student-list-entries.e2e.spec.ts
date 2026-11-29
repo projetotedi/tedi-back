@@ -84,12 +84,12 @@ describe("StudentsService.listStudentEntries and findStudentSummaries (e2e)", ()
     return undefined;
   }
 
-  it("lists only the ids asked, ordered by name and id, with birthDate, age, phone, email, accessibilityNeed and createdAt", async () => {
+  it("lists only the ids asked, ordered by name and id, with birthDate, age, phone, email, accessibilityNeeds and createdAt", async () => {
     const maria = await student("Maria Silva", {
       birthDate: "1958-10-02",
       phone: "43999990000",
       email: "maria.silva@example.com",
-      accessibilityNeed: "visual",
+      accessibilityNeeds: ["visual", "cognitive"],
     });
     const ana = await student("Ana Souza", { birthDate: "1958-10-01" });
     const otherAna = await student("Ana Souza", { birthDate: "1960-01-15" });
@@ -111,7 +111,7 @@ describe("StudentsService.listStudentEntries and findStudentSummaries (e2e)", ()
       age: 67,
       phone: "43999990000",
       email: "maria.silva@example.com",
-      accessibilityNeed: "visual",
+      accessibilityNeeds: ["visual", "cognitive"],
       createdAt: expect.any(Date),
     });
     expect(page.data.find((item) => item.id === ana)).toEqual({
@@ -121,7 +121,7 @@ describe("StudentsService.listStudentEntries and findStudentSummaries (e2e)", ()
       age: 68,
       phone: null,
       email: null,
-      accessibilityNeed: "none",
+      accessibilityNeeds: [],
       createdAt: expect.any(Date),
     });
   });

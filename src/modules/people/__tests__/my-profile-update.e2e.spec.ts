@@ -343,6 +343,7 @@ describe("PATCH /members/me (e2e)", () => {
       phone: "41999990000",
       email: "ana.souza@example.org",
       personalEmail: "ana.souza@example.org",
+      hasMemberProfile: true,
       address: "Rua das Araucárias, 10",
       city: "Curitiba",
       state: "PR",
@@ -420,6 +421,45 @@ describe("PATCH /members/me (e2e)", () => {
     });
     const read = await getMe(session).expect(200);
     expect(read.body).toMatchObject({ address: null, city: null, state: null });
+  });
+
+  it("clears the personal e-mail and the phone with null, optional since the QA of 28/11 (200)", async () => {
+    const personId = await registerMember(applicant(1));
+    const session = await cookieOf(personId);
+    const before = await memberRow(personId);
+
+    const res = await updateMe(session, { personalEmail: null, phone: "  " }).expect(200);
+
+    expect(res.body).toMatchObject({
+      email: null,
+      personalEmail: null,
+      phone: null,
+      hasMemberProfile: true,
+      course: "Sistemas de Informação",
+    });
+    expect(await memberRow(personId)).toEqual({
+      ...before,
+      email: null,
+      phone: null,
+      person_updated_at: expect.any(Date),
+    });
+  });
+
+  it("a member who signed up without personal e-mail nor phone edits another field without them (200)", async () => {
+    const personId = await registerMember(
+      applicant(1, { personalEmail: undefined, phone: undefined }),
+    );
+    const session = await cookieOf(personId);
+    expect(await memberRow(personId)).toMatchObject({ email: null, phone: null });
+
+    const res = await updateMe(session, { course: "Engenharia de Software" }).expect(200);
+
+    expect(res.body).toMatchObject({
+      course: "Engenharia de Software",
+      personalEmail: null,
+      phone: null,
+      hasMemberProfile: true,
+    });
   });
 
   // ---------------------------------------------------------------------------
@@ -646,7 +686,7 @@ describe("PATCH /members/me (e2e)", () => {
     const before = await memberRow(personId);
 
     const res = await updateMe(session, {
-      personalEmail: null,
+      personalEmail: "not-an-email",
       phone: "(11) 9abc1-3030",
       institutionalEmail: "ana",
       course: "   ",

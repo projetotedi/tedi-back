@@ -374,7 +374,7 @@ describe("PATCH /members/:id (e2e)", () => {
     });
   });
 
-  it("keeps omitted fields and clears address, city, state and volunteerTermUrl with null (200)", async () => {
+  it("keeps omitted fields and clears address, city and state with null (200)", async () => {
     const personId = await registerMember(applicant(1));
     const before = await memberRow(personId);
 
@@ -382,14 +382,14 @@ describe("PATCH /members/:id (e2e)", () => {
       address: null,
       city: null,
       state: null,
-      volunteerTermUrl: null,
     }).expect(200);
 
     expect(res.body).toMatchObject({
       address: null,
       city: null,
       state: null,
-      volunteerTermUrl: null,
+      // Not sent: the term stays.
+      volunteerTermUrl: before.volunteer_term_url,
       name: "Membro 1",
       cpfMasked: "***.***.247-25",
     });
@@ -398,9 +398,53 @@ describe("PATCH /members/:id (e2e)", () => {
       address: null,
       city: null,
       state: null,
-      volunteer_term_url: null,
       profile_updated_at: expect.any(Date),
     });
+  });
+
+  it("400 VALIDATION_FAILED on volunteerTermUrl for null or blank: a term that exists is replaced, never erased", async () => {
+    const personId = await registerMember(applicant(1));
+    const before = await memberRow(personId);
+    expect(before.volunteer_term_url).not.toBeNull();
+
+    for (const volunteerTermUrl of [null, "", "   "]) {
+      const res = await update(personId, coordinator, { volunteerTermUrl }).expect(400);
+      expect(res.body.error).toBe("VALIDATION_FAILED");
+      expect(res.body.details.map((detail: { field: string }) => detail.field)).toEqual([
+        "volunteerTermUrl",
+      ]);
+    }
+    expect(await memberRow(personId)).toEqual(before);
+  });
+
+  it("edits another field of a member approved without a term, which stays null (200)", async () => {
+    const personId = await registerMember(applicant(1));
+    await dataSource.query(
+      `UPDATE member_profiles SET volunteer_term_url = NULL WHERE person_id = $1`,
+      [personId],
+    );
+
+    const res = await update(personId, coordinator, { course: "Engenharia" }).expect(200);
+
+    expect(res.body).toMatchObject({ course: "Engenharia", volunteerTermUrl: null });
+    expect(await memberRow(personId)).toMatchObject({
+      course: "Engenharia",
+      volunteer_term_url: null,
+    });
+  });
+
+  it("clears the personal e-mail and the phone with null, and edits a member who signed up without them (200)", async () => {
+    const personId = await registerMember(applicant(1));
+
+    const cleared = await update(personId, coordinator, { email: null, phone: null }).expect(200);
+    expect(cleared.body).toMatchObject({ email: null, phone: null, name: "Membro 1" });
+    expect(await memberRow(personId)).toMatchObject({ email: null, phone: null });
+
+    const withoutContact = await registerMember(
+      applicant(2, { personalEmail: undefined, phone: undefined }),
+    );
+    const res = await update(withoutContact, coordinator, { course: "Engenharia" }).expect(200);
+    expect(res.body).toMatchObject({ course: "Engenharia", email: null, phone: null });
   });
 
   it("superadmin edits a member (200)", async () => {

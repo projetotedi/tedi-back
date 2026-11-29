@@ -32,7 +32,7 @@ export function toStudentDetail(
     hasComputer: student.hasComputer,
     howFoundUs: student.howFoundUs,
     emergencyContact: { name: student.emergencyContactName, phone: student.emergencyContactPhone },
-    accessibilityNeed: student.accessibilityNeed,
+    accessibilityNeeds: student.accessibilityNeeds,
     supportResource: student.supportResource,
     classNeeds: student.classNeeds,
     createdAt: student.createdAt,

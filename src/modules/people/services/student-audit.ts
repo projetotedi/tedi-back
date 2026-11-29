@@ -2,7 +2,7 @@
  * Allow-list: the only student values that may appear in AuditableActionEvent
  * before/after (RNF-13, LGPD data minimization).
  *
- * email, phone, emergencyContact*, accessibilityNeed, supportResource and classNeeds are
+ * email, phone, emergencyContact*, accessibilityNeeds, supportResource and classNeeds are
  * never copied as values: an update lists them by name in `changedFields` only. The
  * persistence listener (E9.b) turns the event into a permanent audit log, so what enters
  * here must be safe to keep. An allow-list (not a deny-list) makes any new field start out

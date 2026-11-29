@@ -18,8 +18,8 @@ export const CSV_LINE_END = "\r\n";
 /**
  * The columns of the export, in the words of whoever reads the file in the Excel: labels for the
  * spreadsheet, not names of the API. The enum values go in full words (see the labels below) and the
- * minutes as hh:mm. The id of the entry goes last: it is there to point an entry out to support, and
- * the id of the person stays out, since the name already says who she is.
+ * minutes as hh:mm. No id goes in the file: the name already says who the person is, and the id of
+ * the entry, a column only support could read, was taken out (QA of 28/11).
  */
 export const HOURS_CSV_HEADER: readonly string[] = [
   "Membro",
@@ -33,7 +33,6 @@ export const HOURS_CSV_HEADER: readonly string[] = [
   "Origem",
   "Observação da revisão",
   "Revisado em",
-  "ID do lançamento",
 ];
 
 /** The first characters that make a spreadsheet read a cell as a formula (OWASP CSV Injection). */
@@ -139,8 +138,8 @@ export function formatCsvInstant(instant: Date): string {
  * The values of an entry in the order of HOURS_CSV_HEADER, ready to read: category, status and
  * origin in Portuguese, the date as DD/MM/YYYY, the hours as hh:mm (the validated ones empty while
  * the entry is pending) and the instant of the review as DD/MM/YYYY HH:mm in the time of Brasília.
- * The notes of the person are not exported (RNF-10), and neither is her id. A member that is not
- * found leaves her name and department empty.
+ * The notes of the person are not exported (RNF-10), and neither is her id nor the id of the entry.
+ * A member that is not found leaves her name and department empty.
  */
 export function toHoursCsvValues(entry: HourEntry, member: MemberRefDto | null): CsvValue[] {
   return [
@@ -155,14 +154,17 @@ export function toHoursCsvValues(entry: HourEntry, member: MemberRefDto | null):
     labelOf(HOUR_ENTRY_ORIGIN_CSV_LABELS, entry.origin),
     entry.reviewNote,
     entry.reviewedAt === null ? null : formatCsvInstant(entry.reviewedAt),
-    entry.id,
   ];
 }
 
+/** The prefix of the name of the file: what it is, in the words of whoever saves it (QA of 28/11). */
+export const HOURS_EXPORT_FILE_PREFIX = "planilha_de_horas_membros";
+
 /**
- * `hours_<from>_<to>.csv`, with `start` and `end` for open ends. The dates already passed
- * IsCalendarDate, so nothing reaches the Content-Disposition header but digits and dashes.
+ * `planilha_de_horas_membros_<from>_<to>.csv`, with `start` and `end` for open ends. The dates
+ * already passed IsCalendarDate, so nothing reaches the Content-Disposition header but letters,
+ * digits, underscores and dashes.
  */
 export function hoursExportFileName(period: HoursPeriodQueryDto): string {
-  return `hours_${period.from ?? "start"}_${period.to ?? "end"}.csv`;
+  return `${HOURS_EXPORT_FILE_PREFIX}_${period.from ?? "start"}_${period.to ?? "end"}.csv`;
 }

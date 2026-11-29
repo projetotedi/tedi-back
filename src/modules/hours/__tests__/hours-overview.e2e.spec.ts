@@ -118,7 +118,7 @@ interface MemberHours {
 }
 
 const CSV_HEADER =
-  '"Membro";"Departamento";"Categoria";"Atividade";"Data";"Horas lançadas";"Horas validadas";"Situação";"Origem";"Observação da revisão";"Revisado em";"ID do lançamento"';
+  '"Membro";"Departamento";"Categoria";"Atividade";"Data";"Horas lançadas";"Horas validadas";"Situação";"Origem";"Observação da revisão";"Revisado em"';
 
 /** Where the cells the tests read are in a line of the file, in the order of CSV_HEADER. */
 const MEMBER_COLUMN = 0;
@@ -127,8 +127,8 @@ const CATEGORY_COLUMN = 2;
 const DECLARED_COLUMN = 5;
 const VALIDATED_COLUMN = 6;
 const STATUS_COLUMN = 7;
+const ACTIVITY_COLUMN = 3;
 const REVIEWED_AT_COLUMN = 10;
-const ENTRY_ID_COLUMN = 11;
 
 /** The lines of an exported file without the BOM and the last line end, each as its cells. */
 function csvRows(text: string): string[][] {
@@ -573,7 +573,7 @@ describe("hours views (e2e)", () => {
 
       expect(res.headers["content-type"]).toMatch(/^text\/csv/);
       expect(res.headers["content-disposition"]).toBe(
-        'attachment; filename="hours_2026-03-01_2026-03-31.csv"',
+        'attachment; filename="planilha_de_horas_membros_2026-03-01_2026-03-31.csv"',
       );
       expect(res.text.startsWith("\uFEFF" + CSV_HEADER + "\r\n")).toBe(true);
       const rows = csvRows(res.text);
@@ -590,7 +590,6 @@ describe("hours views (e2e)", () => {
         "Lançado pelo membro",
         "",
         "",
-        planning.id,
       ]);
       expect(rows[2].slice(0, REVIEWED_AT_COLUMN)).toEqual([
         "Ana Souza",
@@ -605,7 +604,10 @@ describe("hours views (e2e)", () => {
         JUSTIFICATION,
       ]);
       expect(rows[2][REVIEWED_AT_COLUMN]).toMatch(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
-      expect(rows[2][ENTRY_ID_COLUMN]).toBe(meeting.id);
+      // The last column is the review: no id of the entry in the file (QA of 28/11).
+      expect(rows[2]).toHaveLength(REVIEWED_AT_COLUMN + 1);
+      expect(res.text).not.toContain(meeting.id);
+      expect(res.text).not.toContain(planning.id);
       expect(res.text).not.toContain("Nota pessoal.");
     });
 
@@ -639,18 +641,20 @@ describe("hours views (e2e)", () => {
     });
 
     it("exports to a director only the entries of her own department", async () => {
-      const ana = await logOwn(memberTech);
-      const own = await logOwn(directorTech);
-      await logOwn(memberComms);
-      await logOwn(coordinator);
+      await logOwn(memberTech, { activity: "Da Ana" });
+      await logOwn(directorTech, { activity: "Do Diego" });
+      await logOwn(memberComms, { activity: "Da Clara" });
+      await logOwn(coordinator, { activity: "Da Carla" });
 
       const res = await exportOf(directorTech).expect(200);
 
       const rows = csvRows(res.text).slice(1);
-      const ids = rows.map((row) => row[ENTRY_ID_COLUMN]);
-      expect(ids.sort()).toEqual([ana.id, own.id].sort());
+      const activities = rows.map((row) => row[ACTIVITY_COLUMN]);
+      expect(activities.sort()).toEqual(["Da Ana", "Do Diego"]);
       expect(rows.every((row) => row[DEPARTMENT_COLUMN] === "Tecnologia")).toBe(true);
-      expect(res.headers["content-disposition"]).toBe('attachment; filename="hours_start_end.csv"');
+      expect(res.headers["content-disposition"]).toBe(
+        'attachment; filename="planilha_de_horas_membros_start_end.csv"',
+      );
 
       const empty = await exportOf(directorWithoutDepartment).expect(200);
       expect(empty.text).toBe("\uFEFF" + CSV_HEADER + "\r\n");
@@ -674,19 +678,24 @@ describe("hours views (e2e)", () => {
         declaredMinutes: 30,
         count: 501,
       });
-      const later = await logOwn(memberTech2, { date: "2026-03-11" });
-      const earlier = await logOwn(memberComms, { date: "2026-03-09" });
+      await logOwn(memberTech2, { date: "2026-03-11", activity: "A mais tarde" });
+      await logOwn(memberComms, { date: "2026-03-09", activity: "A mais cedo" });
 
       const res = await exportOf(coordinator).expect(200);
 
+      // The file has no id: each entry is told apart by its activity ("Planejamento <n>" for the
+      // 501 of the same day), and the order of the same day is the one of the ids in the table.
       const rows = csvRows(res.text).slice(1);
       expect(rows).toHaveLength(503);
-      const ids = rows.map((row) => row[ENTRY_ID_COLUMN]);
-      expect(new Set(ids).size).toBe(503);
-      expect(ids[0]).toBe(earlier.id);
-      expect(ids[502]).toBe(later.id);
-      const sameDay = ids.slice(1, 502);
-      expect(sameDay).toEqual([...sameDay].sort());
+      const activities = rows.map((row) => row[ACTIVITY_COLUMN]);
+      expect(new Set(activities).size).toBe(503);
+      expect(activities[0]).toBe("A mais cedo");
+      expect(activities[502]).toBe("A mais tarde");
+      const byId: Array<{ activity: string }> = await dataSource.query(
+        `SELECT activity FROM hour_entries WHERE person_id = $1 AND date = '2026-03-10' ORDER BY id`,
+        [memberTech.id],
+      );
+      expect(activities.slice(1, 502)).toEqual(byId.map((row) => row.activity));
       expect(rows.slice(1, 502).every((row) => row[MEMBER_COLUMN] === "Ana Souza")).toBe(true);
     });
 
@@ -704,8 +713,8 @@ describe("hours views (e2e)", () => {
     });
 
     it("leaves removed entries out of the file", async () => {
-      const kept = await logOwn(memberTech);
-      const removed = await logOwn(memberTech);
+      await logOwn(memberTech, { activity: "Mantido" });
+      const removed = await logOwn(memberTech, { activity: "Removido" });
       await request(app.getHttpServer())
         .delete(`/me/hour-entries/${removed.id}`)
         .set("Cookie", memberTech.cookie)
@@ -716,8 +725,8 @@ describe("hours views (e2e)", () => {
       expect(
         csvRows(res.text)
           .slice(1)
-          .map((row) => row[ENTRY_ID_COLUMN]),
-      ).toEqual([kept.id]);
+          .map((row) => row[ACTIVITY_COLUMN]),
+      ).toEqual(["Mantido"]);
     });
 
     it("answers 403 FORBIDDEN to a member", async () => {

@@ -1,9 +1,13 @@
 import { ApiPropertyOptional, OmitType, PartialType } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
-import { IsEnum, IsNotEmpty, IsString, MaxLength, ValidateIf } from "class-validator";
+import { IsNotEmpty, IsString, MaxLength, ValidateIf } from "class-validator";
 import { trim } from "@shared/dto/transforms";
-import { AccessibilityNeed } from "../enums/accessibility-need.enum";
+import {
+  ACCESSIBILITY_NEED_ENUM_SCHEMA,
+  AccessibilityNeed,
+} from "../enums/accessibility-need.enum";
 import { IsBirthDate } from "../validators/is-birth-date.validator";
+import { IsAccessibilityNeeds } from "../validators/accessibility-needs.validator";
 import { CreateStudentDto } from "./create-student.dto";
 
 /**
@@ -11,7 +15,7 @@ import { CreateStudentDto } from "./create-student.dto";
  * omitted leaves the value alone, null clears it (optional fields only).
  */
 export class UpdateStudentDto extends PartialType(
-  OmitType(CreateStudentDto, ["name", "birthDate", "accessibilityNeed"] as const),
+  OmitType(CreateStudentDto, ["name", "birthDate", "accessibilityNeeds"] as const),
 ) {
   // Required on create. Here they may be omitted but never null: null would hit a NOT NULL
   // column or erase RF-001 data, and @IsOptional would let it through, hence @ValidateIf.
@@ -36,10 +40,12 @@ export class UpdateStudentDto extends PartialType(
   @ApiPropertyOptional({
     enum: AccessibilityNeed,
     enumName: "AccessibilityNeed",
+    enumSchema: ACCESSIBILITY_NEED_ENUM_SCHEMA,
+    isArray: true,
+    example: [AccessibilityNeed.VISUAL, AccessibilityNeed.HEARING],
     description:
-      "Category of what the person needs in class, never a diagnosis (RNF-13). Never null.",
+      "The whole list of categories of what the person needs in class, never a diagnosis (RNF-13): it replaces the stored one. Each once (a repeated one is 400 VALIDATION_FAILED); the empty list clears it. Omit to keep. Never null.",
   })
-  @ValidateIf((_, value) => value !== undefined)
-  @IsEnum(AccessibilityNeed)
-  accessibilityNeed?: AccessibilityNeed;
+  @IsAccessibilityNeeds()
+  accessibilityNeeds?: AccessibilityNeed[];
 }

@@ -298,6 +298,22 @@ describe("toOwnMemberEdit()", () => {
     expect(person).toStrictEqual(buildPerson());
   });
 
+  it("clears the personal e-mail and the phone with null and flags only the person (optional since the QA of 28/11)", () => {
+    const person = buildPerson();
+    const profile = buildProfile();
+
+    const edit = applyMemberEdit(
+      person,
+      profile,
+      toOwnMemberEdit(myProfileDtoOf({ personalEmail: null, phone: null })),
+    );
+
+    expect(edit).toMatchObject({ personChanged: true, profileChanged: false });
+    expect(edit.changes.fields).toEqual(["email", "phone"]);
+    expect(person).toMatchObject({ email: null, phone: null });
+    expect(profile).toStrictEqual(buildProfile());
+  });
+
   it("changes nothing when the nine fields carry the stored values", () => {
     const person = buildPerson();
     const profile = buildProfile();

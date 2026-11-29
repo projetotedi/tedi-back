@@ -3,6 +3,7 @@ import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import {
   ANY_ACCESSIBILITY_NEED,
+  NO_ACCESSIBILITY_NEED,
   ListStudentsQueryDto,
   STUDENT_LIST_MAX_IDS,
 } from "../dto/list-students-query.dto";
@@ -77,10 +78,7 @@ describe("ListStudentsQueryDto", () => {
   it("reads a repeated accessibilityNeed, keeps each value once and takes any and none", async () => {
     const repeated = await parse({ accessibilityNeed: ["any", "none,any"] });
     expect(repeated.fields).toEqual([]);
-    expect(repeated.dto.accessibilityNeed).toEqual([
-      ANY_ACCESSIBILITY_NEED,
-      AccessibilityNeed.NONE,
-    ]);
+    expect(repeated.dto.accessibilityNeed).toEqual([ANY_ACCESSIBILITY_NEED, NO_ACCESSIBILITY_NEED]);
 
     // An empty accessibilityNeed is an empty list: it filters nothing, as status= in the classes.
     const empty = await parse({ accessibilityNeed: "" });

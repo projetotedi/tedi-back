@@ -32,14 +32,13 @@ const FULL_FORM = {
 const REQUIRED_FORM = {
   name: "Ana Torres",
   ra: "a2210001",
-  personalEmail: "ana.torres@example.com",
   birthDate: "1999-07-22",
   cpf: "52998224725",
-  phone: "11981813030",
   institutionalEmail: "ana.torres@example.edu",
   course: "Sistemas de Informação",
   semester: 7,
   className: "SI-2024-N",
+  volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
 };
 
 const VALID_APPROVAL = {
@@ -91,46 +90,64 @@ describe("MemberRegistrationFormDto", () => {
     });
   });
 
-  it("accepts only the required fields: address, city, state, departmentId and volunteerTermUrl are optional", async () => {
+  it("accepts only the required fields: personalEmail, phone, address, city, state and departmentId are optional", async () => {
     const { dto, errors } = await checkForm(REQUIRED_FORM);
 
     expect(errors).toHaveLength(0);
+    expect(dto.personalEmail).toBeUndefined();
+    expect(dto.phone).toBeUndefined();
     expect(dto.address).toBeUndefined();
     expect(dto.city).toBeUndefined();
     expect(dto.state).toBeUndefined();
     expect(dto.departmentId).toBeUndefined();
-    expect(dto.volunteerTermUrl).toBeUndefined();
 
     // null and "" mean "not informed" for the optional text fields.
     const cleared = await checkForm({
       ...REQUIRED_FORM,
+      personalEmail: "  ",
+      phone: "",
       address: "",
       city: "   ",
       state: null,
       departmentId: null,
-      volunteerTermUrl: "",
     });
     expect(cleared.errors).toHaveLength(0);
+    expect(cleared.dto.personalEmail).toBeNull();
+    expect(cleared.dto.phone).toBeNull();
     expect(cleared.dto.address).toBeNull();
     expect(cleared.dto.city).toBeNull();
-    expect(cleared.dto.volunteerTermUrl).toBeNull();
+
+    // Optional, but still checked when sent.
+    expect((await checkForm({ ...REQUIRED_FORM, personalEmail: "not-an-email" })).fields).toEqual([
+      "personalEmail",
+    ]);
   });
 
-  it("reports each required field when missing: name, ra, personalEmail, birthDate, cpf, phone, institutionalEmail, course, semester, className", async () => {
+  it("reports volunteerTermUrl when it is missing, null or blank: no one signs up without the term", async () => {
+    const { volunteerTermUrl: _omitted, ...withoutTerm } = REQUIRED_FORM;
+    expect((await checkForm(withoutTerm)).fields).toEqual(["volunteerTermUrl"]);
+
+    for (const volunteerTermUrl of [null, "", "   "]) {
+      expect((await checkForm({ ...REQUIRED_FORM, volunteerTermUrl })).fields).toEqual([
+        "volunteerTermUrl",
+      ]);
+    }
+  });
+
+  it("reports each required field when missing: name, ra, birthDate, cpf, institutionalEmail, course, semester, className, volunteerTermUrl", async () => {
     const { fields } = await checkForm({});
 
     expect(fields).toEqual(
       [
         "name",
         "ra",
-        "personalEmail",
         "birthDate",
         "cpf",
-        "phone",
         "institutionalEmail",
         "course",
         "semester",
         "className",
+        "volunteerTermUrl",
       ].sort(),
     );
 

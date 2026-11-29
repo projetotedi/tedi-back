@@ -1,5 +1,8 @@
 import { ApiProperty } from "@nestjs/swagger";
-import { AccessibilityNeed } from "../enums/accessibility-need.enum";
+import {
+  ACCESSIBILITY_NEED_ENUM_SCHEMA,
+  AccessibilityNeed,
+} from "../enums/accessibility-need.enum";
 import type { StudentListEntry } from "../services/students.service";
 
 /**
@@ -46,10 +49,13 @@ export class StudentListItemResponseDto implements StudentListEntry {
   @ApiProperty({
     enum: AccessibilityNeed,
     enumName: "AccessibilityNeed",
-    example: AccessibilityNeed.NONE,
-    description: "Category of what the student needs in class, never a diagnosis (RNF-13).",
+    enumSchema: ACCESSIBILITY_NEED_ENUM_SCHEMA,
+    isArray: true,
+    example: [],
+    description:
+      "Categories of what the student needs in class, never a diagnosis (RNF-13), in the order of the enum; empty means no need.",
   })
-  accessibilityNeed!: AccessibilityNeed;
+  accessibilityNeeds!: AccessibilityNeed[];
 
   @ApiProperty({
     type: String,

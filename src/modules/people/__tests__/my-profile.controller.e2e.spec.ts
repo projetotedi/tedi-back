@@ -274,6 +274,7 @@ describe("MyProfileController (e2e)", () => {
         phone: null,
         email: "seed-me-001@example.com",
         personalEmail: null,
+        hasMemberProfile: false,
         address: null,
         city: null,
         state: null,
@@ -356,6 +357,7 @@ describe("MyProfileController (e2e)", () => {
         phone: "11981813030",
         email: "aluno1@example.com",
         personalEmail: "aluno1@example.com",
+        hasMemberProfile: true,
         address: "Rua das Acácias, 120, apto 42",
         city: "São Paulo",
         state: "SP",
@@ -430,11 +432,32 @@ describe("MyProfileController (e2e)", () => {
           role,
           accessEnabled: true,
           personalEmail: null,
+          hasMemberProfile: false,
           department: null,
           cpfMasked: null,
           lastLoginAt: null,
         });
       }
+    });
+
+    it("says hasMemberProfile true for a member who signed up without personal e-mail nor phone", async () => {
+      const departmentId = await insertDepartment(dataSource, "Tecnologia");
+      await registerMember(applicant(1, { personalEmail: undefined, phone: undefined }), {
+        departmentId,
+        role: "member",
+      });
+      const session = sessionOf(await login("p2210001").expect(200));
+
+      const res = await getMyProfile(session).expect(200);
+
+      expect(res.body).toMatchObject({
+        ra: "p2210001",
+        email: null,
+        personalEmail: null,
+        phone: null,
+        hasMemberProfile: true,
+        course: "Sistemas de Informação",
+      });
     });
 
     it("returns 401 UNAUTHORIZED without the session cookie", async () => {

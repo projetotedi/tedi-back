@@ -689,9 +689,10 @@ export class MembersService {
    * Edits the own data of the person of the session (GUS-176, "Meu perfil"): the nine fields of
    * UpdateMyProfileDto, the personal e-mail and the phone on the Person and the rest on her member
    * profile, in ONE transaction with both rows locked (Person first, the order of updateMember).
-   * Omitted keeps; null clears only address, city and state (the DTO refuses it elsewhere). It is
-   * the editor of updateMember (applyMemberEdit) fed by toOwnMemberEdit, so nothing outside the
-   * nine fields reaches the entities. The caller reads the profile back.
+   * Omitted keeps; null clears only the personal e-mail, the phone, address, city and state (the
+   * DTO refuses it elsewhere). It is the editor of updateMember (applyMemberEdit) fed by
+   * toOwnMemberEdit, so nothing outside the nine fields reaches the entities. The caller reads the
+   * profile back.
    *
    * The "own" scope holds by construction: the only id is the one of the session (the controller
    * passes `@CurrentUser().id`; the route has no path param), so there is no id of a third party
@@ -771,6 +772,11 @@ export class MembersService {
    *  - RA of a person with neither role nor profile -> the Person is reused.
    * The personal e-mail of another person -> 409 EMAIL_ALREADY_IN_USE.
    * Unknown departmentId -> 400 DEPARTMENT_NOT_FOUND.
+   *
+   * The personal e-mail and the phone are optional (QA of 28/11). Omitted (or null), they keep what
+   * a reused Person already has (RN-09: the contact of a student who becomes a member is not
+   * erased by a form that left it blank) and stay null for a new one; the e-mail is only looked up
+   * when it was sent, since a find by an undefined key would match any person.
    */
   async submitFromInvite(
     manager: EntityManager,
@@ -797,9 +803,12 @@ export class MembersService {
     }
     const resubmitted = profile !== null;
 
-    const emailOwner = await manager.findOne(Person, { where: { email: input.personalEmail } });
-    if (emailOwner !== null && emailOwner.id !== existing?.id) {
-      throw emailAlreadyInUse();
+    const personalEmail = input.personalEmail ?? null;
+    if (personalEmail !== null) {
+      const emailOwner = await manager.findOne(Person, { where: { email: personalEmail } });
+      if (emailOwner !== null && emailOwner.id !== existing?.id) {
+        throw emailAlreadyInUse();
+      }
     }
 
     const departmentId = input.departmentId ?? null;
@@ -810,9 +819,9 @@ export class MembersService {
     const person = existing ?? manager.create(Person, {});
     person.name = input.name;
     person.ra = input.ra;
-    person.email = input.personalEmail;
+    person.email = personalEmail ?? person.email ?? null;
     person.birthDate = input.birthDate;
-    person.phone = input.phone;
+    person.phone = input.phone ?? person.phone ?? null;
     person.passwordHash = input.passwordHash;
     // No access until coordination approves: the requested role waits in the profile.
     person.role = null;
@@ -833,7 +842,7 @@ export class MembersService {
       profile.semester = input.semester;
       profile.className = input.className;
       profile.departmentId = departmentId;
-      profile.volunteerTermUrl = input.volunteerTermUrl ?? null;
+      profile.volunteerTermUrl = input.volunteerTermUrl;
       profile.mainFunction = null;
       profile.joinedAt = null;
       profile.submittedAt = this.clock.now();

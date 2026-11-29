@@ -21,7 +21,7 @@ function row(overrides: Partial<StudentListEntryRow> = {}): StudentListEntryRow 
     birthDate: "1958-10-02",
     phone: "43999990000",
     email: "maria.santos@example.com",
-    accessibilityNeed: AccessibilityNeed.VISUAL,
+    accessibilityNeeds: [AccessibilityNeed.VISUAL],
     createdAt: REGISTERED_AT,
     ...overrides,
   };
@@ -201,7 +201,7 @@ describe("StudentsService.listStudentEntries", () => {
           age: 67,
           phone: "43999990000",
           email: "maria.santos@example.com",
-          accessibilityNeed: AccessibilityNeed.VISUAL,
+          accessibilityNeeds: [AccessibilityNeed.VISUAL],
           createdAt: REGISTERED_AT,
         },
         {
@@ -211,7 +211,7 @@ describe("StudentsService.listStudentEntries", () => {
           age: 68,
           phone: null,
           email: null,
-          accessibilityNeed: AccessibilityNeed.VISUAL,
+          accessibilityNeeds: [AccessibilityNeed.VISUAL],
           createdAt: REGISTERED_AT,
         },
       ],

@@ -15,6 +15,7 @@ const REGISTRATION = {
   course: "Sistemas de Informação",
   semester: 7,
   className: "SI-2024-N",
+  volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
 };
 
 /** Runs the same pipe the app uses (main.ts) over a body, as the framework does for @Body(). */
@@ -95,14 +96,13 @@ describe("AcceptInviteDto (through the global ValidationPipe)", () => {
       [
         "registration.name",
         "registration.ra",
-        "registration.personalEmail",
         "registration.birthDate",
         "registration.cpf",
-        "registration.phone",
         "registration.institutionalEmail",
         "registration.course",
         "registration.semester",
         "registration.className",
+        "registration.volunteerTermUrl",
       ].sort(),
     );
   });

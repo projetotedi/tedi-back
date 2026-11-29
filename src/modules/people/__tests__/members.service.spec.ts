@@ -383,7 +383,6 @@ describe("MembersService", () => {
         city: undefined,
         state: undefined,
         departmentId: undefined,
-        volunteerTermUrl: undefined,
       };
 
       await service.submitFromInvite(manager as unknown as EntityManager, required);
@@ -394,9 +393,51 @@ describe("MembersService", () => {
         city: null,
         state: null,
         departmentId: null,
-        volunteerTermUrl: null,
+        // Required since the QA of 28/11: stored as sent.
+        volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
       });
       expect(departments.exists).not.toHaveBeenCalled();
+    });
+
+    it("takes a sign-up without personal e-mail nor phone: no e-mail lookup, both null on a new Person", async () => {
+      state.personByEmail = buildPerson({ id: OTHER_PERSON_ID, ra: null });
+
+      await service.submitFromInvite(manager as unknown as EntityManager, {
+        ...INPUT,
+        personalEmail: null,
+        phone: undefined,
+      });
+
+      // A find by an undefined e-mail would match any person and answer 409.
+      expect(
+        manager.findOne.mock.calls.some(
+          (call) => call[0] === Person && call[1]?.where?.email !== undefined,
+        ),
+      ).toBe(false);
+      const [person] = savedOf(Person);
+      expect(person).toMatchObject({ email: null, phone: null, ra: "a2210001" });
+    });
+
+    it("keeps the e-mail and the phone of a reused Person when the sign-up leaves them blank (RN-09)", async () => {
+      state.personByRa = buildPerson({
+        id: OTHER_PERSON_ID,
+        role: null,
+        email: "ana@example.org",
+        phone: "41999990000",
+      });
+
+      await service.submitFromInvite(manager as unknown as EntityManager, {
+        ...INPUT,
+        personalEmail: undefined,
+        phone: null,
+      });
+
+      const [person] = savedOf(Person);
+      expect(person).toMatchObject({
+        id: OTHER_PERSON_ID,
+        email: "ana@example.org",
+        phone: "41999990000",
+      });
     });
 
     it("locks the person and the profile rows, Person first", async () => {
@@ -2043,10 +2084,10 @@ describe("MembersService", () => {
       });
     });
 
-    it("keeps omitted fields and clears address, city, state and volunteerTermUrl with null", async () => {
+    it("keeps omitted fields and clears address, city and state with null", async () => {
       await service.updateMember(
         PERSON_ID,
-        body({ address: null, city: null, state: null, volunteerTermUrl: null }),
+        body({ address: null, city: null, state: null }),
         COORDINATOR,
       );
 
@@ -2054,7 +2095,8 @@ describe("MembersService", () => {
         address: null,
         city: null,
         state: null,
-        volunteerTermUrl: null,
+        // Not sent: the term stays.
+        volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
         cpf: "52998224725",
         institutionalEmail: "ana.torres@example.edu",
         course: "Sistemas de Informação",

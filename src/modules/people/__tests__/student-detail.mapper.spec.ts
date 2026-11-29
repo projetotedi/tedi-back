@@ -13,7 +13,7 @@ const CARLA_ID = "01999a3e-0000-7000-8000-0000000000aa";
 const STUDENT_ID = "01999a3e-7c1b-7000-8000-000000000001";
 
 const DETAIL_FIELDS = [
-  "accessibilityNeed",
+  "accessibilityNeeds",
   "age",
   "archiveReason",
   "archivedAt",
@@ -62,7 +62,7 @@ function buildProfile(overrides: Partial<StudentProfile> = {}): StudentProfile {
     howFoundUs: "Indicação de uma amiga",
     emergencyContactName: "Ana Santos",
     emergencyContactPhone: "43988887777",
-    accessibilityNeed: AccessibilityNeed.VISUAL,
+    accessibilityNeeds: [AccessibilityNeed.VISUAL],
     supportResource: "Fonte ampliada",
     classNeeds: "Sentar perto do projetor",
     createdById: CARLA_ID,
@@ -114,7 +114,7 @@ describe("toStudentDetail", () => {
       hasComputer: false,
       howFoundUs: "Indicação de uma amiga",
       emergencyContact: { name: "Ana Santos", phone: "43988887777" },
-      accessibilityNeed: AccessibilityNeed.VISUAL,
+      accessibilityNeeds: [AccessibilityNeed.VISUAL],
       supportResource: "Fonte ampliada",
       classNeeds: "Sentar perto do projetor",
       createdAt: CREATED_AT,

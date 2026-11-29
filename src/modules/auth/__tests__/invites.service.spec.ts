@@ -269,6 +269,7 @@ describe("InvitesService", () => {
       course: "Sistemas de Informação",
       semester: 7,
       className: "SI-2024-N",
+      volunteerTermUrl: "https://drive.google.com/file/d/exemplo/view",
     };
     const dto: AcceptInviteDto = { token: "valid-token", password: "Senha@123", registration };
 

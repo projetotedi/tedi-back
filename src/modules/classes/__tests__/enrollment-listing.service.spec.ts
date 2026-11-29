@@ -48,7 +48,7 @@ function ref(id: string, name: string): StudentListEntry {
     age: 68,
     phone: "43999990000",
     email: `${name.toLowerCase()}@example.com`,
-    accessibilityNeed: AccessibilityNeed.VISUAL,
+    accessibilityNeeds: [AccessibilityNeed.VISUAL],
     createdAt: new Date("2026-02-01T12:00:00.000Z"),
   };
 }
@@ -227,7 +227,7 @@ describe("EnrollmentListingService", () => {
       expect(policy.can).toHaveBeenCalledWith(ACTOR, Permission.STUDENTS_VIEW);
     });
 
-    it("fills phone and accessibilityNeed only when the actor can see students, and null otherwise", async () => {
+    it("fills phone and accessibilityNeeds only when the actor can see students, and null otherwise", async () => {
       state.classRows = [classRow(ANA)];
       students.listStudentEntries.mockResolvedValue({
         data: [ref(ANA, "Ana")],
@@ -242,7 +242,7 @@ describe("EnrollmentListingService", () => {
         name: "Ana",
         age: 68,
         phone: "43999990000",
-        accessibilityNeed: AccessibilityNeed.VISUAL,
+        accessibilityNeeds: [AccessibilityNeed.VISUAL],
       });
 
       policy.can.mockReturnValue(false);
@@ -252,7 +252,7 @@ describe("EnrollmentListingService", () => {
         name: "Ana",
         age: 68,
         phone: null,
-        accessibilityNeed: null,
+        accessibilityNeeds: null,
       });
     });
 

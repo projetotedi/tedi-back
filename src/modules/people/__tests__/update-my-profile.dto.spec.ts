@@ -4,22 +4,9 @@ import { validate, ValidationError } from "class-validator";
 import { flattenValidationErrors } from "@shared/filters/http-exception.filter";
 import { UpdateMyProfileDto } from "../dto/update-my-profile.dto";
 
-const NEVER_NULL_FIELDS = [
-  "personalEmail",
-  "phone",
-  "institutionalEmail",
-  "course",
-  "semester",
-  "className",
-];
+const NEVER_NULL_FIELDS = ["institutionalEmail", "course", "semester", "className"];
 
-const NEVER_NULL_TEXT_FIELDS = [
-  "personalEmail",
-  "phone",
-  "institutionalEmail",
-  "course",
-  "className",
-];
+const NEVER_NULL_TEXT_FIELDS = ["institutionalEmail", "course", "className"];
 
 const ADMINISTRATIVE_FIELDS = [
   "name",
@@ -96,7 +83,7 @@ describe("UpdateMyProfileDto", () => {
     );
   });
 
-  it("reports null on every never-null field: personalEmail, phone, institutionalEmail, course, semester, className", async () => {
+  it("reports null on every never-null field: institutionalEmail, course, semester, className", async () => {
     for (const field of NEVER_NULL_FIELDS) {
       expect((await checkUpdate({ [field]: null })).fields).toEqual([field]);
     }
@@ -108,16 +95,24 @@ describe("UpdateMyProfileDto", () => {
     }
   });
 
-  it("accepts null and blank to clear address, city and state", async () => {
+  it("accepts null and blank to clear personalEmail, phone, address, city and state", async () => {
     for (const cleared of [null, "", "   "]) {
       const { dto, errors } = await checkUpdate({
+        personalEmail: cleared,
+        phone: cleared,
         address: cleared,
         city: cleared,
         state: cleared,
       });
 
       expect(errors).toHaveLength(0);
-      expect(dto).toMatchObject({ address: null, city: null, state: null });
+      expect(dto).toMatchObject({
+        personalEmail: null,
+        phone: null,
+        address: null,
+        city: null,
+        state: null,
+      });
     }
   });
 

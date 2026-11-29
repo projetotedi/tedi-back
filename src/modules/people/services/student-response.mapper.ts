@@ -35,7 +35,7 @@ export function toStudentResponse(
     howFoundUs: profile.howFoundUs,
     emergencyContactName: profile.emergencyContactName,
     emergencyContactPhone: profile.emergencyContactPhone,
-    accessibilityNeed: profile.accessibilityNeed,
+    accessibilityNeeds: profile.accessibilityNeeds,
     supportResource: profile.supportResource,
     classNeeds: profile.classNeeds,
     archivedAt: profile.archive?.archivedAt ?? null,
@@ -57,7 +57,7 @@ export interface StudentListEntryRow {
   birthDate: string | null;
   phone: string | null;
   email: string | null;
-  accessibilityNeed: AccessibilityNeed;
+  accessibilityNeeds: AccessibilityNeed[];
   createdAt: Date;
 }
 
@@ -78,7 +78,7 @@ export function toStudentListEntry(row: StudentListEntryRow, today: string): Stu
     age: ageOn(row.birthDate, today),
     phone: row.phone,
     email: row.email,
-    accessibilityNeed: row.accessibilityNeed,
+    accessibilityNeeds: row.accessibilityNeeds,
     createdAt: row.createdAt,
   };
 }

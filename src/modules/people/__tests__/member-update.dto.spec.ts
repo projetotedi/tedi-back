@@ -10,10 +10,8 @@ const DEPARTMENT_ID = "01999a3e-1111-7000-8000-000000000002";
 const NEVER_NULL_FIELDS = [
   "name",
   "ra",
-  "email",
   "birthDate",
   "cpf",
-  "phone",
   "institutionalEmail",
   "course",
   "semester",
@@ -21,19 +19,19 @@ const NEVER_NULL_FIELDS = [
   "departmentId",
   "mainFunction",
   "joinedAt",
+  "volunteerTermUrl",
 ];
 
 const NEVER_NULL_TEXT_FIELDS = [
   "name",
   "ra",
-  "email",
   "cpf",
-  "phone",
   "institutionalEmail",
   "course",
   "className",
   "departmentId",
   "mainFunction",
+  "volunteerTermUrl",
 ];
 
 function fieldsOf(errors: ValidationError[]): string[] {
@@ -105,7 +103,7 @@ describe("UpdateMemberDto", () => {
     });
   });
 
-  it("reports null on every never-null field: name, ra, email, birthDate, cpf, phone, institutionalEmail, course, semester, className, departmentId, mainFunction, joinedAt", async () => {
+  it("reports null on every never-null field: name, ra, birthDate, cpf, institutionalEmail, course, semester, className, departmentId, mainFunction, joinedAt, volunteerTermUrl", async () => {
     for (const field of NEVER_NULL_FIELDS) {
       expect((await checkUpdate({ [field]: null })).fields).toEqual([field]);
     }
@@ -117,21 +115,23 @@ describe("UpdateMemberDto", () => {
     }
   });
 
-  it("accepts null and blank to clear address, city, state and volunteerTermUrl", async () => {
+  it("accepts null and blank to clear email, phone, address, city and state", async () => {
     for (const cleared of [null, "", "   "]) {
       const { dto, errors } = await checkUpdate({
+        email: cleared,
+        phone: cleared,
         address: cleared,
         city: cleared,
         state: cleared,
-        volunteerTermUrl: cleared,
       });
 
       expect(errors).toHaveLength(0);
       expect(dto).toMatchObject({
+        email: null,
+        phone: null,
         address: null,
         city: null,
         state: null,
-        volunteerTermUrl: null,
       });
     }
   });

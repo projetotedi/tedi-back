@@ -28,6 +28,7 @@ import {
   ANY_ACCESSIBILITY_NEED,
   AccessibilityNeedFilter,
   ListStudentsQueryDto,
+  NO_ACCESSIBILITY_NEED,
 } from "../dto/list-students-query.dto";
 import { StudentDetailDto } from "../dto/student-detail.response.dto";
 import { StudentListItemResponseDto } from "../dto/student-list-item.response.dto";
@@ -35,7 +36,11 @@ import { StudentResponseDto } from "../dto/student.response.dto";
 import { UpdateStudentDto } from "../dto/update-student.dto";
 import { Person } from "../entities/person.entity";
 import { StudentProfile } from "../entities/student-profile.entity";
-import { AccessibilityNeed } from "../enums/accessibility-need.enum";
+import {
+  AccessibilityNeed,
+  normalizeAccessibilityNeeds,
+  sameAccessibilityNeeds,
+} from "../enums/accessibility-need.enum";
 import { StudentListSort } from "../enums/student-list-sort.enum";
 import { auditSnapshot } from "./student-audit";
 import { toStudentDetail } from "./student-detail.mapper";
@@ -58,7 +63,7 @@ const PROFILE_FIELDS = [
   "howFoundUs",
   "emergencyContactName",
   "emergencyContactPhone",
-  "accessibilityNeed",
+  "accessibilityNeeds",
   "supportResource",
   "classNeeds",
 ] as const;
@@ -66,22 +71,28 @@ const PROFILE_FIELDS = [
 const STUDENT_TARGET_TYPE = "student";
 
 /**
- * The categories of the `accessibilityNeed` filter of `GET /students`: the union of the values, with
- * `any` as every category but `none` (derived from the enum, so a new category joins `any` by
- * itself). Empty for an empty filter, which then filters nothing.
+ * The `accessibilityNeed` filter of `GET /students` as SQL: the students of ANY of its values (OR).
+ * A category is a student whose list has it (`&&`, overlap), `none` one whose list is empty and
+ * `any` one whose list is not. Null for an empty filter, which then filters nothing. The values are
+ * a closed list validated by the DTO; the categories go as one array parameter.
  */
-function accessibilityNeedsOf(filters: readonly AccessibilityNeedFilter[]): AccessibilityNeed[] {
-  const needs = new Set<AccessibilityNeed>();
-  for (const filter of filters) {
-    if (filter === ANY_ACCESSIBILITY_NEED) {
-      for (const need of Object.values(AccessibilityNeed)) {
-        if (need !== AccessibilityNeed.NONE) needs.add(need);
-      }
-    } else {
-      needs.add(filter);
-    }
+function accessibilityNeedCondition(
+  filters: readonly AccessibilityNeedFilter[],
+): { sql: string; categories: AccessibilityNeed[] } | null {
+  const conditions: string[] = [];
+  if (filters.includes(ANY_ACCESSIBILITY_NEED)) {
+    conditions.push("cardinality(student_profile.accessibility_needs) > 0");
   }
-  return [...needs];
+  if (filters.includes(NO_ACCESSIBILITY_NEED)) {
+    conditions.push("cardinality(student_profile.accessibility_needs) = 0");
+  }
+  const categories = Object.values(AccessibilityNeed).filter((need) => filters.includes(need));
+  if (categories.length > 0) {
+    conditions.push(
+      "student_profile.accessibility_needs && :accessibilityNeeds::student_profiles_accessibility_needs_enum[]",
+    );
+  }
+  return conditions.length === 0 ? null : { sql: `(${conditions.join(" OR ")})`, categories };
 }
 
 /**
@@ -124,7 +135,7 @@ export interface StudentSummary {
 /**
  * One student of a list of students: the item of `GET /students` (GUS-106) and of the lists of
  * another module (classes, GUS-108); `StudentListItemResponseDto` implements it. Not a "ref" (id and
- * name): it carries `birthDate`, `phone`, `email` and `accessibilityNeed`, personal data (RNF-13)
+ * name): it carries `birthDate`, `phone`, `email` and `accessibilityNeeds`, personal data (RNF-13)
  * that whoever shows it decides about (the list of a class hides the contact without students.view
  * and never shows the birth date nor the e-mail). `createdAt` is when the person was registered as a
  * student (the student profile), not when the person was created.
@@ -136,7 +147,8 @@ export interface StudentListEntry {
   age: number;
   phone: string | null;
   email: string | null;
-  accessibilityNeed: AccessibilityNeed;
+  /** The categories, each once, in the order of the enum; empty means no need. */
+  accessibilityNeeds: AccessibilityNeed[];
   createdAt: Date;
 }
 
@@ -212,7 +224,7 @@ export class StudentsService {
             howFoundUs: dto.howFoundUs ?? null,
             emergencyContactName: dto.emergencyContactName ?? null,
             emergencyContactPhone: dto.emergencyContactPhone ?? null,
-            accessibilityNeed: dto.accessibilityNeed ?? AccessibilityNeed.NONE,
+            accessibilityNeeds: normalizeAccessibilityNeeds(dto.accessibilityNeeds ?? []),
             supportResource: dto.supportResource ?? null,
             classNeeds: dto.classNeeds ?? null,
             createdById: actorId,
@@ -258,7 +270,13 @@ export class StudentsService {
           );
         }
 
-        const values = dto as Record<string, unknown>;
+        const values: Record<string, unknown> = {
+          ...dto,
+          accessibilityNeeds:
+            dto.accessibilityNeeds === undefined
+              ? undefined
+              : normalizeAccessibilityNeeds(dto.accessibilityNeeds),
+        };
         const personChanged = this.applyChanges(person, values, PERSON_FIELDS, changes);
         const profileChanged = this.applyChanges(profile, values, PROFILE_FIELDS, changes);
 
@@ -497,7 +515,8 @@ export class StudentsService {
    * - `ids` lists only these students among the ones the other filters keep: an id that is not a
    *   student, an archived one (without `archived=true`) or a removed one is simply not there. The
    *   order is the one of `sort`, not the one of `ids`.
-   * - `accessibilityNeed` is the union of its values, `any` being every category but `none`.
+   * - `accessibilityNeed` is the union of its values: a category is a student whose list has it,
+   *   `none` one whose list is empty and `any` one whose list is not.
    * - `search` is the name or the e-mail, or the digits of the phone for a phone-shaped term
    *   (`applyStudentSearch`).
    * - `sort=name` (the default) is alphabetical; `sort=createdAt` puts the student registered last
@@ -517,11 +536,9 @@ export class StudentsService {
     if (query.ids !== undefined) {
       builder.andWhere("person.id = ANY(:ids::uuid[])", { ids: query.ids });
     }
-    const accessibilityNeeds = accessibilityNeedsOf(query.accessibilityNeed ?? []);
-    if (accessibilityNeeds.length > 0) {
-      builder.andWhere("student_profile.accessibility_need IN (:...accessibilityNeeds)", {
-        accessibilityNeeds,
-      });
+    const accessibility = accessibilityNeedCondition(query.accessibilityNeed ?? []);
+    if (accessibility !== null) {
+      builder.andWhere(accessibility.sql, { accessibilityNeeds: accessibility.categories });
     }
     applyStudentSearch(builder, query.search, { contact: true });
 
@@ -574,22 +591,25 @@ export class StudentsService {
    * order.
    */
   private studentListQuery(): SelectQueryBuilder<Person> {
-    return this.dataSource
-      .getRepository(Person)
-      .createQueryBuilder("person")
-      .innerJoin(
-        StudentProfile,
-        "student_profile",
-        "student_profile.person_id = person.id AND student_profile.deleted_at IS NULL",
-      )
-      .select("person.id", "id")
-      .addSelect("person.name", "name")
-      .addSelect("person.birth_date::text", "birthDate")
-      .addSelect("person.phone", "phone")
-      .addSelect("person.email", "email")
-      .addSelect("student_profile.accessibility_need", "accessibilityNeed")
-      .addSelect("student_profile.created_at", "createdAt")
-      .where("person.deleted_at IS NULL");
+    return (
+      this.dataSource
+        .getRepository(Person)
+        .createQueryBuilder("person")
+        .innerJoin(
+          StudentProfile,
+          "student_profile",
+          "student_profile.person_id = person.id AND student_profile.deleted_at IS NULL",
+        )
+        .select("person.id", "id")
+        .addSelect("person.name", "name")
+        .addSelect("person.birth_date::text", "birthDate")
+        .addSelect("person.phone", "phone")
+        .addSelect("person.email", "email")
+        // ::text[]: node-postgres does not parse an array of an enum type and would answer "{a,b}".
+        .addSelect("student_profile.accessibility_needs::text[]", "accessibilityNeeds")
+        .addSelect("student_profile.created_at", "createdAt")
+        .where("person.deleted_at IS NULL")
+    );
   }
 
   /**
@@ -639,7 +659,8 @@ export class StudentsService {
 
   /**
    * Copies the fields present in `values` (not undefined) that differ from the entity,
-   * recording old and new values. Returns true when something changed.
+   * recording old and new values. Returns true when something changed. The list of accessibility
+   * needs is compared element by element (both sides are normalized), not by reference.
    */
   private applyChanges(
     entity: Person | StudentProfile,
@@ -652,7 +673,7 @@ export class StudentsService {
 
     for (const field of fields) {
       const next = values[field];
-      if (next === undefined || next === target[field]) continue;
+      if (next === undefined || sameValue(next, target[field])) continue;
 
       changes.before[field] = target[field];
       changes.after[field] = next;
@@ -701,9 +722,20 @@ export class StudentsService {
   }
 }
 
+/** Equality of two values of a field: by value for the list of accessibility needs, `===` for the rest. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return sameAccessibilityNeeds(a as AccessibilityNeed[], b as AccessibilityNeed[]);
+  }
+  return a === b;
+}
+
 /**
- * The enum of `StudentListEntry.accessibilityNeed`, the contract of `listStudentEntries`, re-exported so that
- * other modules (classes) import it from the service PeopleModule exports and never from
- * `people/enums/*` (module is a closed box).
+ * The enum of `StudentListEntry.accessibilityNeeds`, the contract of `listStudentEntries`, and the
+ * `enumSchema` of its swagger schema, re-exported so that other modules (classes) import them from
+ * the service PeopleModule exports and never from `people/enums/*` (module is a closed box).
  */
-export { AccessibilityNeed } from "../enums/accessibility-need.enum";
+export {
+  ACCESSIBILITY_NEED_ENUM_SCHEMA,
+  AccessibilityNeed,
+} from "../enums/accessibility-need.enum";
