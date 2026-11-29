@@ -1,9 +1,8 @@
+import { LessonTime } from "@shared/dates/lesson-time";
 import { ClassLessonSlot } from "../services/class-lessons.registry";
 import {
   firstOverlapDate,
-  LessonTime,
   scheduleConflictsOf,
-  slotsOverlap,
   StudentActiveClassRow,
 } from "../services/enrollment-schedule-conflicts";
 
@@ -38,59 +37,6 @@ function row(studentId: string, classId: string, classCode: string): StudentActi
 function refOf(classId: string, code: string) {
   return { id: classId, code, name: null, edition: EDITION };
 }
-
-describe("slotsOverlap", () => {
-  it("overlaps a lesson that starts before the other ends on the same day", () => {
-    expect(
-      slotsOverlap(at("2026-04-22", "14:00", "15:30"), at("2026-04-22", "15:00", "16:00")),
-    ).toBe(true);
-    expect(
-      slotsOverlap(at("2026-04-22", "15:00", "16:00"), at("2026-04-22", "14:00", "15:30")),
-    ).toBe(true);
-  });
-
-  it("does not overlap a lesson that starts when the other ends", () => {
-    expect(
-      slotsOverlap(at("2026-04-22", "14:00", "15:30"), at("2026-04-22", "15:30", "17:00")),
-    ).toBe(false);
-  });
-
-  it("does not overlap a lesson that ends when the other starts", () => {
-    expect(
-      slotsOverlap(at("2026-04-22", "15:30", "17:00"), at("2026-04-22", "14:00", "15:30")),
-    ).toBe(false);
-  });
-
-  it("overlaps a lesson inside the other", () => {
-    expect(
-      slotsOverlap(at("2026-04-22", "08:00", "12:00"), at("2026-04-22", "09:00", "10:00")),
-    ).toBe(true);
-    expect(
-      slotsOverlap(at("2026-04-22", "09:00", "10:00"), at("2026-04-22", "08:00", "12:00")),
-    ).toBe(true);
-  });
-
-  it("overlaps a lesson at the very same time", () => {
-    expect(
-      slotsOverlap(at("2026-04-22", "14:00", "15:30"), at("2026-04-22", "14:00", "15:30")),
-    ).toBe(true);
-  });
-
-  it("does not overlap the same time on another day", () => {
-    expect(
-      slotsOverlap(at("2026-04-22", "14:00", "15:30"), at("2026-04-23", "14:00", "15:30")),
-    ).toBe(false);
-  });
-
-  it("compares the times in the order of the clock, with the leading zero", () => {
-    expect(
-      slotsOverlap(at("2026-04-22", "09:00", "10:00"), at("2026-04-22", "09:30", "11:00")),
-    ).toBe(true);
-    expect(
-      slotsOverlap(at("2026-04-22", "08:00", "09:00"), at("2026-04-22", "10:00", "11:00")),
-    ).toBe(false);
-  });
-});
 
 describe("firstOverlapDate", () => {
   it("answers the earliest day among several overlaps, whatever the order of the input", () => {
