@@ -10,6 +10,9 @@ import { join } from "node:path";
 import request from "supertest";
 import { DataSource } from "typeorm";
 import { AuthModule } from "@modules/auth/auth.module";
+import { CourseCategory, CoursesService } from "@modules/catalog/services/courses.service";
+import { ClassesService } from "@modules/classes/services/classes.service";
+import { LessonsService, LessonSummary } from "@modules/lessons/services/lessons.service";
 import {
   insertDepartment,
   insertMemberProfile,
@@ -25,7 +28,8 @@ import {
 import { HttpExceptionFilter } from "@shared/filters/http-exception.filter";
 import { buildValidationPipe } from "@shared/filters/validation-pipe.factory";
 import { HoursModule } from "../hours.module";
-import { eventsOf, hourEntryBody } from "./fixtures/hour-entries.fixture";
+import { LessonHoursService } from "../services/lesson-hours.service";
+import { entryRow, eventsOf, hourEntryBody } from "./fixtures/hour-entries.fixture";
 
 const dbUrl = process.env.DATABASE_URL;
 const dbConnection = dbUrl
@@ -45,6 +49,7 @@ const SESSION_COOKIE_NAME = "tedi_session";
 const UNKNOWN_ID = "01999a3e-0000-7000-8000-000000000000";
 const JUSTIFICATION = "A reunião durou duas horas, conforme a ata.";
 const REASON = "Atividade fora do projeto.";
+const REVISION = "A ata mostra que a reunião durou três horas.";
 
 interface Actor {
   id: string;
@@ -113,6 +118,35 @@ interface ReviewRow {
   updated_at: Date;
 }
 
+/** What the person declared, as stored: a revision never writes any of it. */
+interface DeclaredRow {
+  date: string;
+  activity: string;
+  category: string;
+  declared_minutes: number;
+  notes: string | null;
+  origin: string;
+  created_by_id: string;
+}
+
+interface StatusTotal {
+  status: string;
+  entries: number;
+  declaredMinutes: number;
+  validatedMinutes: number;
+}
+
+interface MemberHoursBody {
+  summary: { bankMinutes: number; byStatus: StatusTotal[] };
+  entries: { data: HourEntryBody[]; total: number };
+}
+
+/** A class and a lesson of 90 minutes (14:00 to 15:30) on a past day. */
+interface LessonScenery {
+  classId: string;
+  lesson: LessonSummary;
+}
+
 function fieldsOf(body: { details?: FieldError[] }): string[] {
   return (body.details ?? []).map((detail) => detail.field);
 }
@@ -124,6 +158,10 @@ describe("HourEntriesController (e2e)", () => {
   let peopleService: PeopleService;
   let jwtService: JwtService;
   let eventEmitter: EventEmitter2;
+  let coursesService: CoursesService;
+  let classesService: ClassesService;
+  let lessonsService: LessonsService;
+  let lessonHours: LessonHoursService;
 
   let tech: string;
   let comms: string;
@@ -165,6 +203,10 @@ describe("HourEntriesController (e2e)", () => {
     peopleService = module.get(PeopleService);
     jwtService = module.get(JwtService);
     eventEmitter = module.get(EventEmitter2);
+    coursesService = module.get(CoursesService);
+    classesService = module.get(ClassesService);
+    lessonsService = module.get(LessonsService);
+    lessonHours = module.get(LessonHoursService);
   });
 
   afterAll(async () => {
@@ -173,7 +215,9 @@ describe("HourEntriesController (e2e)", () => {
 
   beforeEach(async () => {
     await dataSource.query(
-      `TRUNCATE TABLE hour_entry_events, hour_entries, invites, departments, people
+      `TRUNCATE TABLE hour_entry_events, hour_entries, lessons, classes, editions,
+                      course_lesson_plans, lesson_plan_contents, lesson_plans,
+                      course_prerequisites, courses, invites, departments, people
        RESTART IDENTITY CASCADE`,
     );
 
@@ -250,10 +294,127 @@ describe("HourEntriesController (e2e)", () => {
       .send(body);
   }
 
+  function revise(actor: Actor, id: string, body: Record<string, unknown>) {
+    return request(app.getHttpServer())
+      .patch(`/hour-entries/${id}/revise`)
+      .set("Cookie", actor.cookie)
+      .send(body);
+  }
+
   function removeOwn(actor: Actor, id: string) {
     return request(app.getHttpServer())
       .delete(`/me/hour-entries/${id}`)
       .set("Cookie", actor.cookie);
+  }
+
+  /** The hours of a member as coordination reads them: the totals and the statement. */
+  async function memberHoursOf(person: Actor): Promise<MemberHoursBody> {
+    const res = await request(app.getHttpServer())
+      .get(`/members/${person.id}/hours`)
+      .set("Cookie", coordinator.cookie)
+      .expect(200);
+    return res.body as MemberHoursBody;
+  }
+
+  /** The bank of hours of the whole team, from the overview. */
+  async function teamBankMinutes(): Promise<number> {
+    const res = await request(app.getHttpServer())
+      .get("/hours/overview")
+      .set("Cookie", coordinator.cookie)
+      .expect(200);
+    return (res.body as OverviewBody).summary.bankMinutes;
+  }
+
+  function totalOf(hours: MemberHoursBody, status: string): StatusTotal | undefined {
+    return hours.summary.byStatus.find((total) => total.status === status);
+  }
+
+  async function declaredRowOf(id: string): Promise<DeclaredRow> {
+    const rows: DeclaredRow[] = await dataSource.query(
+      `SELECT to_char(date, 'YYYY-MM-DD') AS date, activity, category, declared_minutes, notes,
+              origin, created_by_id
+         FROM hour_entries WHERE id = $1`,
+      [id],
+    );
+    return rows[0];
+  }
+
+  /** A class and a lesson, through the services of the other modules. */
+  async function setUpLesson(): Promise<LessonScenery> {
+    const course = await coursesService.create(
+      {
+        name: "Informática Básica",
+        description: "Fundamentos do uso do computador.",
+        category: CourseCategory.BASIC,
+      },
+      coordinator.id,
+    );
+    const schoolClass = await classesService.create(
+      {
+        courseId: course.id,
+        code: "INFO-A",
+        editionName: "2026.1",
+        startDate: "2026-03-03",
+        endDate: "2026-06-27",
+        capacity: 15,
+      },
+      coordinator.id,
+    );
+    const created = await lessonsService.create(
+      {
+        classId: schoolClass.id,
+        title: "Teclado, mouse e janelas",
+        date: "2026-03-10",
+        startTime: "14:00",
+        endTime: "15:30",
+      },
+      coordinator.id,
+    );
+    const lesson = await lessonsService.getLessonSummary(created.id);
+    if (lesson === null) throw new Error("The lesson that was just created is gone.");
+    return { classId: schoolClass.id, lesson };
+  }
+
+  /**
+   * The lesson hours of a presence, as the attendance writes them: 90 minutes, born approved by
+   * who signed the presence (the coordinator).
+   */
+  async function recordPresence(person: Actor, lesson: LessonSummary): Promise<string> {
+    const recorded = await dataSource.transaction((manager) =>
+      lessonHours.recordPresence(
+        manager,
+        { personId: person.id, confirmedById: coordinator.id, lesson },
+        new Date(),
+      ),
+    );
+    return recorded.hourEntryId;
+  }
+
+  /** What a correction of the attendance to absent, or the cancellation of the lesson, does. */
+  function reverseEntry(id: string): Promise<unknown> {
+    return dataSource.transaction((manager) =>
+      lessonHours.reverseEntries(manager, [id], coordinator.id, new Date()),
+    );
+  }
+
+  /**
+   * Resolves when `count` statements on `hour_entries` wait for a row lock held by someone else:
+   * the requests of the test have reached the database and are queued, so what is committed next
+   * is what they find.
+   */
+  async function untilWaitingForLock(count: number): Promise<void> {
+    for (let attempt = 0; attempt < 250; attempt++) {
+      const rows: Array<{ waiting: number }> = await dataSource.query(
+        `SELECT count(*)::int AS waiting
+           FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND wait_event_type = 'Lock'
+            AND query ILIKE '%FROM "hour_entries"%'`,
+      );
+      if (rows[0].waiting >= count) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`Expected ${count} statement(s) on hour_entries waiting for a row lock.`);
   }
 
   async function statementOf(actor: Actor): Promise<HourEntryBody[]> {
@@ -931,6 +1092,643 @@ describe("HourEntriesController (e2e)", () => {
 
       const forbidden = await reject(directorComms, own.id, { reason: REASON }).expect(403);
       expect(forbidden.body.error).toBe("FORBIDDEN");
+    });
+  });
+
+  describe("PATCH /hour-entries/:id/revise", () => {
+    const BODY = { validatedMinutes: 120, justification: JUSTIFICATION };
+
+    it("revises an approved entry from 4h to 2h: adjusted, both values kept, who and when in the history, and the bank of hours of the member and of the team move (CA1, CA3, CA4, CA6)", async () => {
+      const entry = await logOwn(memberTech, { declaredMinutes: 240 });
+      await validate(coordinator, [entry.id]).expect(200);
+      const before = await memberHoursOf(memberTech);
+      expect(before.summary.bankMinutes).toBe(240);
+      expect(await teamBankMinutes()).toBe(240);
+
+      const res = await revise(superadmin, entry.id, BODY).expect(200);
+
+      const body = res.body as HourEntryBody;
+      expect(body).toMatchObject({
+        id: entry.id,
+        personId: memberTech.id,
+        status: "adjusted",
+        declaredMinutes: 240,
+        validatedMinutes: 120,
+        reviewNote: JUSTIFICATION,
+        reviewedById: superadmin.id,
+      });
+      const row = await reviewRowOf(entry.id);
+      expect(row).toMatchObject({
+        status: "adjusted",
+        declared_minutes: 240,
+        validated_minutes: 120,
+        review_note: JUSTIFICATION,
+        reviewed_by_id: superadmin.id,
+      });
+      expect(row.updated_at).toEqual(row.reviewed_at);
+      expect(row.reviewed_at?.toISOString()).toBe(body.reviewedAt);
+
+      const history = (await historyOf(coordinator, entry.id).expect(200)).body as HistoryItem[];
+      expect(history.map((item) => item.type)).toEqual(["created", "approved", "adjusted"]);
+      expect(history[1]).toMatchObject({
+        actor: { id: coordinator.id, name: "Carla Coordenadora" },
+        fromStatus: "pending",
+        toStatus: "approved",
+        fromMinutes: 240,
+        toMinutes: 240,
+        note: null,
+      });
+      expect(history[2]).toMatchObject({
+        hourEntryId: entry.id,
+        actor: { id: superadmin.id, name: "Sara Superadmin" },
+        fromStatus: "approved",
+        toStatus: "adjusted",
+        fromMinutes: 240,
+        toMinutes: 120,
+        note: JUSTIFICATION,
+      });
+      expect(history[2].createdAt).toBe(body.reviewedAt);
+
+      const after = await memberHoursOf(memberTech);
+      expect(after.summary.bankMinutes).toBe(120);
+      expect(totalOf(after, "approved")).toMatchObject({ entries: 0, validatedMinutes: 0 });
+      expect(totalOf(after, "adjusted")).toEqual({
+        status: "adjusted",
+        entries: 1,
+        declaredMinutes: 240,
+        validatedMinutes: 120,
+      });
+      expect(after.entries.data[0]).toMatchObject({
+        id: entry.id,
+        status: "adjusted",
+        declaredMinutes: 240,
+        validatedMinutes: 120,
+        reviewNote: JUSTIFICATION,
+      });
+      expect(await teamBankMinutes()).toBe(120);
+    });
+
+    it("revises an adjusted entry again, from 2h to 3h, and back to the declared 4h: approved with no review note, the justification only in the history (CA3, CA4)", async () => {
+      const entry = await logOwn(memberTech, { declaredMinutes: 240 });
+      await adjust(coordinator, entry.id, BODY).expect(200);
+
+      const more = await revise(superadmin, entry.id, {
+        validatedMinutes: 180,
+        justification: REVISION,
+      }).expect(200);
+      expect(more.body).toMatchObject({
+        status: "adjusted",
+        declaredMinutes: 240,
+        validatedMinutes: 180,
+        reviewNote: REVISION,
+        reviewedById: superadmin.id,
+      });
+
+      const back = await revise(coordinator, entry.id, {
+        validatedMinutes: 240,
+        justification: "Voltou ao valor declarado.",
+      }).expect(200);
+      expect(back.body).toMatchObject({
+        status: "approved",
+        declaredMinutes: 240,
+        validatedMinutes: 240,
+        reviewNote: null,
+        reviewedById: coordinator.id,
+      });
+      expect(await reviewRowOf(entry.id)).toMatchObject({
+        status: "approved",
+        validated_minutes: 240,
+        review_note: null,
+        reviewed_by_id: coordinator.id,
+      });
+
+      const history = (await historyOf(coordinator, entry.id).expect(200)).body as HistoryItem[];
+      expect(
+        history.map((item) => [
+          item.type,
+          item.fromStatus,
+          item.toStatus,
+          item.fromMinutes,
+          item.toMinutes,
+          item.note,
+        ]),
+      ).toEqual([
+        ["created", null, "pending", null, 240, null],
+        ["adjusted", "pending", "adjusted", 240, 120, JUSTIFICATION],
+        ["adjusted", "adjusted", "adjusted", 120, 180, REVISION],
+        ["approved", "adjusted", "approved", 180, 240, "Voltou ao valor declarado."],
+      ]);
+      expect(await statementOf(memberTech)).toEqual([
+        expect.objectContaining({
+          id: entry.id,
+          status: "approved",
+          declaredMinutes: 240,
+          validatedMinutes: 240,
+          reviewNote: null,
+        }),
+      ]);
+      expect((await memberHoursOf(memberTech)).summary.bankMinutes).toBe(240);
+    });
+
+    it("reopens a rejected entry: adjusted with the new minutes, in the bank of hours, and the statement of the member shows the new status and the justification (CA1, CA6)", async () => {
+      const entry = await logOwn(memberTech, { declaredMinutes: 240 });
+      await reject(coordinator, entry.id, { reason: REASON }).expect(200);
+      expect((await memberHoursOf(memberTech)).summary.bankMinutes).toBe(0);
+
+      const res = await revise(superadmin, entry.id, BODY).expect(200);
+
+      expect(res.body).toMatchObject({
+        status: "adjusted",
+        declaredMinutes: 240,
+        validatedMinutes: 120,
+        reviewNote: JUSTIFICATION,
+        reviewedById: superadmin.id,
+      });
+      const [inStatement] = await statementOf(memberTech);
+      expect(inStatement).toMatchObject({
+        id: entry.id,
+        status: "adjusted",
+        validatedMinutes: 120,
+        reviewNote: JUSTIFICATION,
+      });
+      const summary = await request(app.getHttpServer())
+        .get("/me/hours/summary")
+        .set("Cookie", memberTech.cookie)
+        .expect(200);
+      expect(summary.body.bankMinutes).toBe(120);
+      expect((await memberHoursOf(memberTech)).summary.bankMinutes).toBe(120);
+
+      const history = (await historyOf(coordinator, entry.id).expect(200)).body as HistoryItem[];
+      expect(history.map((item) => item.type)).toEqual(["created", "rejected", "adjusted"]);
+      expect(history[1]).toMatchObject({ toStatus: "rejected", toMinutes: 0, note: REASON });
+      expect(history[2]).toMatchObject({
+        fromStatus: "rejected",
+        toStatus: "adjusted",
+        fromMinutes: 0,
+        toMinutes: 120,
+        note: JUSTIFICATION,
+      });
+    });
+
+    it("reopens a rejected entry straight to its declared minutes: approved, with no review note", async () => {
+      const entry = await logOwn(memberTech, { declaredMinutes: 240 });
+      await reject(coordinator, entry.id, { reason: REASON }).expect(200);
+
+      const res = await revise(coordinator, entry.id, {
+        validatedMinutes: 240,
+        justification: "A rejeição foi um engano.",
+      }).expect(200);
+
+      expect(res.body).toMatchObject({
+        status: "approved",
+        validatedMinutes: 240,
+        reviewNote: null,
+      });
+      expect(await reviewRowOf(entry.id)).toMatchObject({ status: "approved", review_note: null });
+      const history = (await historyOf(coordinator, entry.id).expect(200)).body as HistoryItem[];
+      expect(history[2]).toMatchObject({
+        type: "approved",
+        fromStatus: "rejected",
+        toStatus: "approved",
+        fromMinutes: 0,
+        toMinutes: 240,
+        note: "A rejeição foi um engano.",
+      });
+      expect((await memberHoursOf(memberTech)).summary.bankMinutes).toBe(240);
+    });
+
+    it("accepts more minutes than declared, the id in upper case, and revises an entry of any member and any department", async () => {
+      const ana = await logOwn(memberTech, { declaredMinutes: 240 });
+      const clara = await logOwn(memberComms, { declaredMinutes: 60 });
+      await validate(coordinator, [ana.id, clara.id]).expect(200);
+
+      const more = await revise(coordinator, ana.id.toUpperCase(), {
+        validatedMinutes: 300,
+        justification: JUSTIFICATION,
+      }).expect(200);
+      const other = await revise(coordinator, clara.id, BODY).expect(200);
+
+      expect(more.body).toMatchObject({
+        id: ana.id,
+        status: "adjusted",
+        declaredMinutes: 240,
+        validatedMinutes: 300,
+      });
+      expect(other.body).toMatchObject({
+        personId: memberComms.id,
+        status: "adjusted",
+        declaredMinutes: 60,
+        validatedMinutes: 120,
+      });
+      expect(await teamBankMinutes()).toBe(420);
+    });
+
+    it("revises the lesson hours of an attendance, which the presence approved: the origin does not matter", async () => {
+      const { lesson } = await setUpLesson();
+      const attendance = await recordPresence(memberTech, lesson);
+
+      const res = await revise(coordinator, attendance, {
+        validatedMinutes: 60,
+        justification: "A aula terminou meia hora mais cedo.",
+      }).expect(200);
+
+      expect(res.body).toMatchObject({
+        id: attendance,
+        origin: "attendance",
+        category: "lesson",
+        lessonId: lesson.id,
+        status: "adjusted",
+        declaredMinutes: 90,
+        validatedMinutes: 60,
+        reviewNote: "A aula terminou meia hora mais cedo.",
+      });
+      const history = await eventsOf(dataSource, attendance);
+      expect(history.map((event) => event.type)).toEqual(["created", "approved", "adjusted"]);
+      expect(history[2]).toMatchObject({
+        from_status: "approved",
+        to_status: "adjusted",
+        from_minutes: 90,
+        to_minutes: 60,
+        actor_id: coordinator.id,
+      });
+      expect((await memberHoursOf(memberTech)).summary.bankMinutes).toBe(60);
+    });
+
+    it("revises a manual entry linked to a cancelled lesson, and the answer says the lesson was cancelled: the work existed, and coordination decides (GUS-172)", async () => {
+      const { lesson } = await setUpLesson();
+      const entry = await logOwn(memberTech, { lessonId: lesson.id, declaredMinutes: 90 });
+      await validate(coordinator, [entry.id]).expect(200);
+      await lessonsService.cancel(lesson.id, { reason: "Feriado" }, coordinator.id);
+
+      const res = await revise(superadmin, entry.id, BODY).expect(200);
+
+      expect(res.body).toMatchObject({
+        id: entry.id,
+        origin: "manual",
+        lessonId: lesson.id,
+        lessonCancelled: true,
+        status: "adjusted",
+        validatedMinutes: 120,
+      });
+    });
+
+    it("lets the coordinator revise an entry she logged on behalf of a member: only the person of the hours counts, not who logged it (V7)", async () => {
+      const logged = await request(app.getHttpServer())
+        .post(`/members/${memberTech.id}/hour-entries`)
+        .set("Cookie", coordinator.cookie)
+        .send(hourEntryBody({ declaredMinutes: 240 }))
+        .expect(201);
+      const entry = logged.body as HourEntryBody & { origin: string; createdById: string };
+      expect(entry).toMatchObject({ origin: "on_behalf", createdById: coordinator.id });
+      await validate(coordinator, [entry.id]).expect(200);
+
+      const res = await revise(coordinator, entry.id, BODY).expect(200);
+
+      expect(res.body).toMatchObject({ status: "adjusted", validatedMinutes: 120 });
+    });
+
+    it("answers 409 SELF_REVIEW_NOT_ALLOWED for an entry of the coordinator herself, approved or rejected, and lets the superadmin revise it (CA5)", async () => {
+      const approved = await logOwn(coordinator, { declaredMinutes: 240 });
+      await validate(superadmin, [approved.id]).expect(200);
+      const rejected = await logOwn(coordinator);
+      await reject(superadmin, rejected.id, { reason: REASON }).expect(200);
+
+      for (const id of [approved.id, rejected.id]) {
+        const res = await revise(coordinator, id, BODY).expect(409);
+        expect(res.body).toEqual({
+          statusCode: 409,
+          message: "You cannot review your own hour entry.",
+          error: "SELF_REVIEW_NOT_ALLOWED",
+        });
+      }
+      expect(await reviewRowOf(approved.id)).toMatchObject({
+        status: "approved",
+        validated_minutes: 240,
+        reviewed_by_id: superadmin.id,
+      });
+      expect(await reviewRowOf(rejected.id)).toMatchObject({
+        status: "rejected",
+        validated_minutes: 0,
+        review_note: REASON,
+      });
+      expect((await eventsOf(dataSource, approved.id)).map((event) => event.type)).toEqual([
+        "created",
+        "approved",
+      ]);
+
+      const bySuperadmin = await revise(superadmin, approved.id, BODY).expect(200);
+      expect(bySuperadmin.body).toMatchObject({ status: "adjusted", reviewedById: superadmin.id });
+    });
+
+    it("answers 409 ENTRY_NOT_REVIEWED for a pending entry, which is reviewed instead, and writes nothing", async () => {
+      const entry = await logOwn(memberTech);
+
+      const res = await revise(coordinator, entry.id, BODY).expect(409);
+
+      expect(res.body).toEqual({
+        statusCode: 409,
+        message: "Only reviewed hour entries can be revised; review the pending entry instead.",
+        error: "ENTRY_NOT_REVIEWED",
+      });
+      expect((await reviewRowOf(entry.id)).status).toBe("pending");
+      expect((await eventsOf(dataSource, entry.id)).map((event) => event.type)).toEqual([
+        "created",
+      ]);
+    });
+
+    it("answers 400 VALIDATED_MINUTES_UNCHANGED for the validated minutes the entry already has, approved or adjusted, and writes nothing", async () => {
+      const approved = await logOwn(memberTech, { declaredMinutes: 240 });
+      await validate(coordinator, [approved.id]).expect(200);
+      const adjusted = await logOwn(memberTech2, { declaredMinutes: 240 });
+      await adjust(coordinator, adjusted.id, BODY).expect(200);
+
+      for (const [entry, validatedMinutes] of [
+        [approved, 240],
+        [adjusted, 120],
+      ] as const) {
+        const res = await revise(superadmin, entry.id, {
+          validatedMinutes,
+          justification: JUSTIFICATION,
+        }).expect(400);
+        expect(res.body).toMatchObject({
+          statusCode: 400,
+          error: "VALIDATED_MINUTES_UNCHANGED",
+          details: [
+            {
+              field: "validatedMinutes",
+              message: "validatedMinutes must differ from the current validated minutes",
+            },
+          ],
+        });
+      }
+      expect((await eventsOf(dataSource, approved.id)).map((event) => event.type)).toEqual([
+        "created",
+        "approved",
+      ]);
+      expect((await eventsOf(dataSource, adjusted.id)).map((event) => event.type)).toEqual([
+        "created",
+        "adjusted",
+      ]);
+    });
+
+    it("answers 400 VALIDATION_FAILED for 0, 1441, a decimal, no minutes and no or blank justification, and the entry stays as it was (CA2)", async () => {
+      const entry = await logOwn(memberTech, { declaredMinutes: 240 });
+      await validate(coordinator, [entry.id]).expect(200);
+
+      for (const [body, field] of [
+        [{ validatedMinutes: 0, justification: JUSTIFICATION }, "validatedMinutes"],
+        [{ validatedMinutes: 1441, justification: JUSTIFICATION }, "validatedMinutes"],
+        [{ validatedMinutes: 1.5, justification: JUSTIFICATION }, "validatedMinutes"],
+        [{ justification: JUSTIFICATION }, "validatedMinutes"],
+        [{ validatedMinutes: 120 }, "justification"],
+        [{ validatedMinutes: 120, justification: "   " }, "justification"],
+        [{ validatedMinutes: 120, justification: "a".repeat(501) }, "justification"],
+      ] as const) {
+        const res = await revise(coordinator, entry.id, body).expect(400);
+        expect(res.body.error).toBe("VALIDATION_FAILED");
+        expect(fieldsOf(res.body as { details?: FieldError[] })).toEqual([field]);
+      }
+      expect(await reviewRowOf(entry.id)).toMatchObject({
+        status: "approved",
+        declared_minutes: 240,
+        validated_minutes: 240,
+        review_note: null,
+        reviewed_by_id: coordinator.id,
+      });
+      expect((await eventsOf(dataSource, entry.id)).map((event) => event.type)).toEqual([
+        "created",
+        "approved",
+      ]);
+    });
+
+    it("writes only the validated minutes and the justification: date, activity, category, notes, declared minutes, status and origin of the body are ignored", async () => {
+      const entry = await logOwn(memberTech, { declaredMinutes: 240, notes: "Ata na pasta." });
+      await validate(coordinator, [entry.id]).expect(200);
+      const declaredBefore = await declaredRowOf(entry.id);
+
+      const res = await revise(coordinator, entry.id, {
+        ...BODY,
+        date: "2026-01-01",
+        activity: "Outra atividade",
+        category: "meeting",
+        notes: "Outra nota",
+        declaredMinutes: 30,
+        status: "rejected",
+        origin: "attendance",
+        reviewedById: memberTech.id,
+      }).expect(200);
+
+      expect(res.body).toMatchObject({
+        status: "adjusted",
+        declaredMinutes: 240,
+        validatedMinutes: 120,
+        reviewedById: coordinator.id,
+      });
+      expect(await declaredRowOf(entry.id)).toEqual(declaredBefore);
+      expect(declaredBefore).toMatchObject({
+        date: "2026-03-10",
+        activity: "Planejamento da aula de teclado e mouse",
+        category: "planning",
+        declared_minutes: 240,
+        notes: "Ata na pasta.",
+        origin: "manual",
+        created_by_id: memberTech.id,
+      });
+    });
+
+    it("answers 404 HOUR_ENTRY_NOT_FOUND for an unknown, malformed, removed and reversed entry, and writes nothing", async () => {
+      const removed = await logOwn(memberTech);
+      await removeOwn(memberTech, removed.id).expect(204);
+      const { lesson } = await setUpLesson();
+      const attendance = await recordPresence(memberTech2, lesson);
+      await reverseEntry(attendance);
+
+      for (const id of [UNKNOWN_ID, "not-a-uuid", removed.id, attendance]) {
+        const res = await revise(coordinator, id, BODY).expect(404);
+        expect(res.body).toMatchObject({
+          statusCode: 404,
+          error: "HOUR_ENTRY_NOT_FOUND",
+          message: "Hour entry not found.",
+        });
+      }
+      expect((await eventsOf(dataSource, removed.id)).map((event) => event.type)).toEqual([
+        "created",
+        "removed",
+      ]);
+      expect((await eventsOf(dataSource, attendance)).map((event) => event.type)).toEqual([
+        "created",
+        "approved",
+        "reversed",
+      ]);
+    });
+
+    it("answers 403 FORBIDDEN to a director and to a member, the person of the entry included, and writes nothing (CA5)", async () => {
+      const entry = await logOwn(memberTech, { declaredMinutes: 240 });
+      await validate(coordinator, [entry.id]).expect(200);
+
+      for (const actor of [
+        directorTech,
+        directorComms,
+        directorWithoutDepartment,
+        memberTech,
+        memberTech2,
+      ]) {
+        const res = await revise(actor, entry.id, BODY).expect(403);
+        expect(res.body.error).toBe("FORBIDDEN");
+      }
+      expect(await reviewRowOf(entry.id)).toMatchObject({
+        status: "approved",
+        validated_minutes: 240,
+        reviewed_by_id: coordinator.id,
+      });
+      expect((await eventsOf(dataSource, entry.id)).map((event) => event.type)).toEqual([
+        "created",
+        "approved",
+      ]);
+    });
+
+    it("answers 401 without a session cookie", async () => {
+      const entry = await logOwn(memberTech);
+      await validate(coordinator, [entry.id]).expect(200);
+
+      await request(app.getHttpServer())
+        .patch(`/hour-entries/${entry.id}/revise`)
+        .send(BODY)
+        .expect(401);
+    });
+
+    it("emits HOUR_ENTRY_REVISED once, with the status and the minutes before and after and without the justification, and nothing for a refused revision", async () => {
+      const entry = await logOwn(memberTech, { declaredMinutes: 240 });
+      await adjust(coordinator, entry.id, { validatedMinutes: 120, justification: REASON }).expect(
+        200,
+      );
+      const events = collectEvents();
+
+      await revise(superadmin, entry.id, BODY).expect(400);
+      await revise(directorTech, entry.id, { ...BODY, validatedMinutes: 180 }).expect(403);
+      await revise(coordinator, UNKNOWN_ID, BODY).expect(404);
+      expect(events).toEqual([]);
+
+      const res = await revise(superadmin, entry.id, {
+        validatedMinutes: 180,
+        justification: REVISION,
+      }).expect(200);
+
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        actorId: superadmin.id,
+        action: AuditableAction.HOUR_ENTRY_REVISED,
+        targetType: "hour_entry",
+        targetId: entry.id,
+        before: { status: "adjusted", validatedMinutes: 120, reviewedById: coordinator.id },
+        after: {
+          personId: memberTech.id,
+          status: "adjusted",
+          declaredMinutes: 240,
+          validatedMinutes: 180,
+          reviewedById: superadmin.id,
+        },
+      });
+      expect(events[0].occurredAt.toISOString()).toBe((res.body as HourEntryBody).reviewedAt);
+      expect(JSON.stringify(events[0])).not.toContain(REVISION);
+      expect(JSON.stringify(events[0])).not.toContain(REASON);
+    });
+
+    it("makes a revision wait for the lock of the entry, and answers 404 when the attendance reversed the entry meanwhile (v)", async () => {
+      const { lesson } = await setUpLesson();
+      const attendance = await recordPresence(memberTech, lesson);
+
+      let waiting: Promise<{ status: number; body: unknown }> | undefined;
+      await dataSource.transaction(async (manager) => {
+        // The reversal holds the lock of the row, still uncommitted; the revision reaches it now.
+        await lessonHours.reverseEntries(manager, [attendance], coordinator.id, new Date());
+        waiting = revise(coordinator, attendance, BODY).then((res) => res);
+        await untilWaitingForLock(1);
+      });
+
+      const res = await waiting;
+      expect(res?.status).toBe(404);
+      expect(res?.body).toMatchObject({ error: "HOUR_ENTRY_NOT_FOUND" });
+      expect((await eventsOf(dataSource, attendance)).map((event) => event.type)).toEqual([
+        "created",
+        "approved",
+        "reversed",
+      ]);
+    });
+
+    it("reverses a revised attendance entry from the validated minutes of the revision, not from the ones it was born with (v)", async () => {
+      const { lesson } = await setUpLesson();
+      const attendance = await recordPresence(memberTech, lesson);
+      await revise(coordinator, attendance, BODY).expect(200);
+
+      await reverseEntry(attendance);
+
+      const history = await eventsOf(dataSource, attendance);
+      expect(history.map((event) => event.type)).toEqual([
+        "created",
+        "approved",
+        "adjusted",
+        "reversed",
+      ]);
+      expect(history[3]).toMatchObject({
+        from_status: "adjusted",
+        to_status: null,
+        from_minutes: 120,
+        to_minutes: null,
+      });
+    });
+
+    it("runs a revision and the reversal of the same attendance entry at once without deadlock and without two incoherent rows (v)", async () => {
+      const { lesson } = await setUpLesson();
+      const attendance = await recordPresence(memberTech, lesson);
+
+      const [revision] = await Promise.all([
+        revise(coordinator, attendance, { validatedMinutes: 60, justification: JUSTIFICATION }),
+        reverseEntry(attendance),
+      ]);
+
+      expect([200, 404]).toContain(revision.status);
+      const history = await eventsOf(dataSource, attendance);
+      const reversed = history.filter((event) => event.type === "reversed");
+      const adjusted = history.filter((event) => event.type === "adjusted");
+      expect(reversed).toHaveLength(1);
+      if (revision.status === 200) {
+        expect(adjusted).toHaveLength(1);
+        expect(reversed[0]).toMatchObject({ from_status: "adjusted", from_minutes: 60 });
+      } else {
+        expect(adjusted).toHaveLength(0);
+        expect(reversed[0]).toMatchObject({ from_status: "approved", from_minutes: 90 });
+      }
+      expect((await entryRow(dataSource, attendance))?.deleted_at).toBeInstanceOf(Date);
+    });
+
+    it("lets the last of two simultaneous revisions win and keeps both in the history, in the order they were applied (vii)", async () => {
+      const entry = await logOwn(memberTech, { declaredMinutes: 240 });
+      await validate(coordinator, [entry.id]).expect(200);
+
+      const responses = await Promise.all([
+        revise(coordinator, entry.id, { validatedMinutes: 120, justification: JUSTIFICATION }),
+        revise(superadmin, entry.id, { validatedMinutes: 180, justification: REVISION }),
+      ]);
+
+      expect(responses.map((res) => res.status)).toEqual([200, 200]);
+      const history = await eventsOf(dataSource, entry.id);
+      expect(history.map((event) => event.type)).toEqual([
+        "created",
+        "approved",
+        "adjusted",
+        "adjusted",
+      ]);
+      const [, , first, last] = history;
+      expect(first).toMatchObject({ from_status: "approved", from_minutes: 240 });
+      expect(last).toMatchObject({ from_status: "adjusted", from_minutes: first.to_minutes });
+      expect([first.to_minutes, last.to_minutes].sort()).toEqual([120, 180]);
+      expect(await reviewRowOf(entry.id)).toMatchObject({
+        status: "adjusted",
+        validated_minutes: last.to_minutes,
+        review_note: last.note,
+        reviewed_by_id: last.actor_id,
+      });
     });
   });
 });
