@@ -131,7 +131,8 @@ export const PERMISSION_CATALOG: Readonly<
   },
   [Permission.HOURS_REVIEW]: {
     section: "Horas",
-    action: "Validar, ajustar ou rejeitar lançamentos e escrever a observação por categoria",
+    action:
+      "Validar, ajustar ou rejeitar lançamentos, corrigir as horas validadas de lançamentos já revisados e escrever a observação por categoria",
   },
   [Permission.HOURS_EXPORT]: { section: "Horas", action: "Exportar relatório de horas" },
 };
