@@ -30,7 +30,8 @@ import { DEFAULT_PLANNING_CAP_MINUTES, PLANNING_CAP_MINUTES } from "./services/p
  * - PeopleModule: the member an entry on behalf is for (PeopleService.findRefsByIds) and her
  *   registration and department (MembersService.findAccessFacts); for the readings of the team
  *   (GUS-164), the ids, names and departments of the members by ids, department or search
- *   (MembersService.findMemberRefs) and who did each step of a history (PeopleService.findRefsByIds);
+ *   (MembersService.findMemberRefs, in the order of the name, which the export follows, GUS-205)
+ *   and who did each step of a history (PeopleService.findRefsByIds);
  * - PermissionsModule: the `department` scope of hours.logForOthers, hours.viewOthers and
  *   hours.export (PermissionPolicy).
  * - LessonsModule and ClassesModule: the lesson and the class an entry logged through a route is

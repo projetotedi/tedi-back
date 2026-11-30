@@ -22,6 +22,9 @@ const dbConnection = dbUrl
     };
 
 const UNKNOWN_ID = "01999a3e-0000-7000-8000-000000000000";
+/** Two ids in ascending order, for the namesakes of the ordering by name. */
+const LOWER_ID = "01999a3e-0000-7000-8000-0000000000b1";
+const HIGHER_ID = "01999a3e-0000-7000-8000-0000000000b2";
 
 describe("MembersService.findMemberRefs (e2e)", () => {
   let module: TestingModule;
@@ -69,6 +72,7 @@ describe("MembersService.findMemberRefs (e2e)", () => {
   async function createPerson(
     name: string,
     options: {
+      id?: string;
       role?: Role;
       ra?: string;
       status?: "pending" | "approved" | "rejected";
@@ -76,6 +80,7 @@ describe("MembersService.findMemberRefs (e2e)", () => {
     } = {},
   ): Promise<string> {
     const person = await peopleService.save({
+      id: options.id,
       name,
       ra: options.ra,
       role: options.role ?? null,
@@ -111,6 +116,35 @@ describe("MembersService.findMemberRefs (e2e)", () => {
       { id: bruno, name: "Bruno Lima", department: null },
       { id: carla, name: "Carla Dias", department: null },
     ]);
+  });
+
+  it("orders by the name ignoring case and accents, then by id: Ângela before Bruno, Érica before Fábio", async () => {
+    const ids = [
+      await createPerson("Fábio Reis", { role: Role.MEMBER }),
+      await createPerson("Bruno Lima", { role: Role.MEMBER }),
+      await createPerson("érica Melo", { role: Role.MEMBER }),
+      await createPerson("Ângela Prado", { role: Role.MEMBER }),
+      await createPerson("ana maria", { role: Role.MEMBER }),
+      await createPerson("Anabela", { role: Role.MEMBER }),
+      // Two namesakes inserted in the reverse order of their ids: only the order by id puts them
+      // right. The uuid v7 of the app grows with the creation, so the ids are given here.
+      await createPerson("Zélia Costa", { role: Role.MEMBER, id: HIGHER_ID }),
+      await createPerson("Zélia Costa", { role: Role.MEMBER, id: LOWER_ID }),
+    ];
+
+    const refs = await membersService.findMemberRefs({ ids });
+
+    expect(refs.map((ref) => ref.name)).toEqual([
+      "ana maria",
+      "Anabela",
+      "Ângela Prado",
+      "Bruno Lima",
+      "érica Melo",
+      "Fábio Reis",
+      "Zélia Costa",
+      "Zélia Costa",
+    ]);
+    expect(refs.slice(-2).map((ref) => ref.id)).toEqual([LOWER_ID, HIGHER_ID]);
   });
 
   it("filters by ids, leaving out unknown ids, students and deleted people", async () => {

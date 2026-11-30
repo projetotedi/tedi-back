@@ -90,7 +90,7 @@ describe("MembersService.findMemberRefs", () => {
     ]);
   });
 
-  it("reads the members of GET /members with the department of the approved profile only, ordered by name and id", async () => {
+  it("reads the members of GET /members with the department of the approved profile only, ordered by the normalized name and id", async () => {
     await service.findMemberRefs({ ids: [PERSON_ID] });
 
     expect(builder.leftJoin.mock.calls).toEqual([
@@ -103,7 +103,10 @@ describe("MembersService.findMemberRefs", () => {
       ],
     ]);
     expect(builder.where).toHaveBeenCalledWith(MEMBER_PREDICATE);
-    expect(builder.orderBy).toHaveBeenCalledWith("person.name", "ASC");
+    expect(builder.orderBy).toHaveBeenCalledWith(
+      'public.search_normalize(person.name) COLLATE "C"',
+      "ASC",
+    );
     expect(builder.addOrderBy).toHaveBeenCalledWith("person.id", "ASC");
   });
 
