@@ -23,5 +23,6 @@ docs {
   Requer cookie tedi_session e a permissão account.manageOwn (@RequirePermission; todos os perfis).
   Quem lê: a própria pessoa do lançamento, ou quem tem hours.viewOthers no escopo (diretoria: o departamento atual do dono; coordenação e superadmin: todos). Lançamento de outra pessoa fora disso: 403 FORBIDDEN_SCOPE.
   Lançamento removido continua com histórico (created e removed).
+  A correção das horas validadas de um lançamento já revisado (revise-hour-entry, GUS-208) é um evento approved ou adjusted com fromStatus diferente de pending (a primeira revisão sempre parte de pending). fromMinutes é o validado de antes (0 se estava rejected), toMinutes o novo e note a justificativa, também no approved, quando o lançamento volta ao declarado. actor e createdAt dizem quem corrigiu e quando.
   Erros possíveis: 401, 404 HOUR_ENTRY_NOT_FOUND (id mal formado ou inexistente, antes do 403), 403 FORBIDDEN_SCOPE.
 }
