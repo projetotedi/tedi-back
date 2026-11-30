@@ -346,6 +346,27 @@ describe("HoursExportService", () => {
 
     await expect(textOf(file.stream)).rejects.toBe(failure);
   });
+
+  it("fails the stream when the read of the people with entries fails, without naming anyone", async () => {
+    const failure = new Error("connection lost");
+    builder.getRawMany.mockRejectedValueOnce(failure);
+
+    const file = await service.exportCsv(COORDINATOR, {});
+
+    await expect(textOf(file.stream)).rejects.toBe(failure);
+    expect(members.findMemberRefs).not.toHaveBeenCalled();
+  });
+
+  it("fails the stream when naming the members fails, without reading any batch", async () => {
+    const failure = new Error("people module down");
+    peopleWithEntries(ANA);
+    members.findMemberRefs.mockRejectedValueOnce(failure);
+
+    const file = await service.exportCsv(COORDINATOR, {});
+
+    await expect(textOf(file.stream)).rejects.toBe(failure);
+    expect(builder.getMany).not.toHaveBeenCalled();
+  });
 });
 
 describe("membersInExportOrder", () => {
