@@ -1,0 +1,39 @@
+meta {
+  name: revise-hour-entry
+  type: http
+  seq: 15
+}
+
+patch {
+  url: {{baseUrl}}/hour-entries/:id/revise
+  body: json
+  auth: none
+}
+
+params:path {
+  id: 01952ef7-0000-7000-8000-000000000010
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "validatedMinutes": 120,
+    "justification": "A ata mostra que a reunião durou duas horas, não quatro."
+  }
+}
+
+docs {
+  Corrige as horas validadas de um lançamento que a coordenação já revisou (GUS-208): aprovado, ajustado ou rejeitado, de qualquer membro e de qualquer origem (manual, em nome de outro ou presença). O declarado nunca muda (RN-05), nem a data, a atividade e a categoria: só validatedMinutes e justification são lidos do corpo.
+  Requer cookie tedi_session e a permissão hours.review (@RequirePermission; só coordenação e superadmin, RN-06). Diretoria e membro recebem 403 FORBIDDEN, o dono do lançamento também. A coordenadora não corrige o próprio lançamento (409 SELF_REVIEW_NOT_ALLOWED); a superadmin corrige o dela.
+  validatedMinutes é inteiro de 1 a 1440, diferente do validado atual (igual: 400 VALIDATED_MINUTES_UNCHANGED). Pode passar do declarado. Zero não vale: rejeitar um lançamento já revisado é outro fluxo.
+  justification é obrigatória, aparada, até 500 caracteres. Vai sempre para o histórico do lançamento.
+  Status resultante: validatedMinutes igual ao declarado volta o lançamento a approved, sem reviewNote (a justificativa fica só no histórico); qualquer outro valor deixa adjusted, com a justificativa em reviewNote, que o membro vê no extrato. Um lançamento rejeitado é reaberto assim. Nunca vira rejected. reviewedById e reviewedAt passam a ser de quem corrigiu e de quando; quem revisou antes fica no histórico.
+  Retorna 200 HourEntryResponseDto. Grava um evento no histórico (veja get-hour-entry-history): type approved ou adjusted, com fromStatus diferente de pending (é o que distingue a correção da primeira revisão), de qual status e minutos validados para quais (fromMinutes é 0 se estava rejected) e a justificativa em note, inclusive quando o lançamento volta a approved. Registra HOUR_ENTRY_REVISED, sem a justificativa (RNF-13).
+  Duas coordenadoras ao mesmo tempo: a última vence, sem checagem otimista, e o histórico guarda as duas. Corrigir e estornar a mesma presença ao mesmo tempo também é serializado (FOR UPDATE): ou a correção vem antes e o estorno parte do valor corrigido, ou o estorno vem antes e a correção responde 404.
+  O banco de horas, a visão do membro e o extrato do membro (get-hours-overview, get-member-hours, list-my-hour-entries) refletem a correção sem outra ação: os totais são calculados na leitura.
+  Antes de tudo, 401 e 403 FORBIDDEN. Ordem dos demais erros: 404 HOUR_ENTRY_NOT_FOUND (id mal formado, no pipe), 400 VALIDATION_FAILED, 404 HOUR_ENTRY_NOT_FOUND (inexistente, removido ou estornado), 409 SELF_REVIEW_NOT_ALLOWED, 409 ENTRY_NOT_REVIEWED (ainda pendente: valide, ajuste ou rejeite), 400 VALIDATED_MINUTES_UNCHANGED.
+}

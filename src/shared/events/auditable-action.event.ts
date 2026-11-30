@@ -110,6 +110,8 @@ export enum AuditableAction {
   HOUR_ENTRY_ADJUSTED = "HOUR_ENTRY_ADJUSTED",
   /** A pending hour entry was rejected; it leaves the bank of hours. The reason is not in the payload (RNF-13, GUS-164). */
   HOUR_ENTRY_REJECTED = "HOUR_ENTRY_REJECTED",
+  /** Coordination changed the validated minutes of an hour entry that was already reviewed (approved, adjusted or rejected), with a justification; the declared minutes never change. before carries status, validatedMinutes and reviewedById; after carries personId, status, declaredMinutes, validatedMinutes and reviewedById. The justification is not in the payload (RNF-13, GUS-208). */
+  HOUR_ENTRY_REVISED = "HOUR_ENTRY_REVISED",
   /** The hours of a presence were reversed, by a correction of the attendance to absent or by the cancellation of the lesson (RF-071, RN-07); the entry is soft-deleted, in any status. No free text in the payload (GUS-168). */
   HOUR_ENTRY_REVERSED = "HOUR_ENTRY_REVERSED",
   /** Coordination wrote, changed or cleared the observation on the hours of a member in one category. Only whether there is an observation goes in the payload, never its text (RNF-13, GUS-173). */

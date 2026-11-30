@@ -9,15 +9,20 @@ import { HourEntryStatus } from "../enums/hour-entry-status.enum";
  * waiting for or after the review by coordination (E7). The bank of hours of a person is made of
  * the validated minutes of her approved and adjusted entries.
  *
- * An entry that was sent is never edited: to fix one, the person removes it (only while it is
- * `pending`) and logs it again. Removing is a soft delete (`deleted_at`): the row stays, so the
- * history that points to it stays whole, and every read of TypeORM leaves it out unless it asks
- * `withDeleted`. Each change is a row of `hour_entry_events`, which is append-only.
+ * What the person declared (day, activity, category, notes and declared minutes) is never edited
+ * once the entry is sent: to fix it, the person removes the entry (only while it is `pending`) and
+ * logs it again. What coordination accepted can be corrected, though: it revises the validated
+ * minutes of an entry already reviewed, with a justification (GUS-208). Removing is a soft delete
+ * (`deleted_at`): the row stays, so the history that points to it stays whole, and every read of
+ * TypeORM leaves it out unless it asks `withDeleted`. Each change is a row of `hour_entry_events`,
+ * which is append-only.
  *
  * `declaredMinutes` is what the person says she worked, in whole minutes; `validatedMinutes` is
- * what coordination accepted, null until the review. `createdById` is who logged it: the person
- * herself (`manual`), someone on her behalf (`on_behalf`) or whoever confirmed the attendance
- * (`attendance`). `classId` and `lessonId` are only filled by the attendance (GUS-168).
+ * what coordination accepted, null until the review, and changed only by a revision afterwards
+ * (`reviewedById` and `reviewedAt` then say who revised it last, and when). `createdById` is who
+ * logged it: the person herself (`manual`), someone on her behalf (`on_behalf`) or whoever
+ * confirmed the attendance (`attendance`). `classId` and `lessonId` are only filled by the
+ * attendance (GUS-168).
  *
  * The checks are the safety net of what the service already answers, since the service is not the
  * only way in:

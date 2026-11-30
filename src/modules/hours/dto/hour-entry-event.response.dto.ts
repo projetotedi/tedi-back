@@ -16,7 +16,7 @@ export class HourEntryEventResponseDto {
     enumName: "HourEntryEventType",
     example: HourEntryEventType.ADJUSTED,
     description:
-      "created, approved, adjusted, rejected, removed or reversed. reversed: the hours of a presence were reversed, by a correction of the attendance or the cancellation of the lesson. The history cannot be edited or deleted.",
+      "created, approved, adjusted, rejected, removed or reversed. reversed: the hours of a presence were reversed, by a correction of the attendance or the cancellation of the lesson. approved and adjusted are also what a revision of the validated minutes of a reviewed entry records: there, fromStatus is not pending. The history cannot be edited or deleted.",
   })
   type!: HourEntryEventType;
 
@@ -32,7 +32,8 @@ export class HourEntryEventResponseDto {
     enumName: "HourEntryStatus",
     nullable: true,
     example: HourEntryStatus.PENDING,
-    description: "The status before; null for a creation.",
+    description:
+      "The status before; null for a creation. Not pending for a revision of the validated minutes of a reviewed entry: that is what tells it from the first review.",
   })
   fromStatus!: HourEntryStatus | null;
 
@@ -49,7 +50,8 @@ export class HourEntryEventResponseDto {
     type: "integer",
     nullable: true,
     example: 240,
-    description: "The minutes before (declared, for a review or a removal); null for a creation.",
+    description:
+      "The minutes before: the declared ones for a first review or a removal; the validated minutes the entry had (0 if it was rejected) for a revision. Null for a creation.",
   })
   fromMinutes!: number | null;
 
@@ -66,7 +68,8 @@ export class HourEntryEventResponseDto {
     type: String,
     nullable: true,
     example: "A reunião durou duas horas, conforme a ata.",
-    description: "The justification of an adjustment or the reason of a rejection. Null otherwise.",
+    description:
+      "The justification of an adjustment or of a revision, also on an approval that comes from a revision (the entry itself keeps no reviewNote then), or the reason of a rejection. Null otherwise.",
   })
   note!: string | null;
 

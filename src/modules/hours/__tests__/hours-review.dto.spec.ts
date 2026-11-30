@@ -8,6 +8,7 @@ import { HoursOverviewQueryDto } from "../dto/hours-overview-query.dto";
 import { HoursPageQueryDto } from "../dto/hours-page-query.dto";
 import { ListHourEntriesQueryDto } from "../dto/list-hour-entries-query.dto";
 import { RejectHourEntryDto } from "../dto/reject-hour-entry.dto";
+import { ReviseHourEntryDto } from "../dto/revise-hour-entry.dto";
 import { ValidateHourEntriesDto } from "../dto/validate-hour-entries.dto";
 import { HourEntryCategory } from "../enums/hour-entry-category.enum";
 import { HourEntryStatus } from "../enums/hour-entry-status.enum";
@@ -83,6 +84,53 @@ describe("AdjustHourEntryDto", () => {
         "justification",
       ]);
     }
+  });
+});
+
+describe("ReviseHourEntryDto", () => {
+  const body = { validatedMinutes: 120, justification: "A ata mostra duas horas." };
+
+  it('accepts 1 and 1440 minutes and rejects 0, 1441, 1.5, "120" and a missing value', async () => {
+    for (const validatedMinutes of [1, 1440]) {
+      expect((await check(ReviseHourEntryDto, { ...body, validatedMinutes })).fields).toEqual([]);
+    }
+    for (const validatedMinutes of [0, -1, 1441, 1.5, "120", null, undefined]) {
+      expect((await check(ReviseHourEntryDto, { ...body, validatedMinutes })).fields).toEqual([
+        "validatedMinutes",
+      ]);
+    }
+  });
+
+  it("trims the justification, requires it and rejects a blank one and one over 500 characters", async () => {
+    const { instance, fields } = await check(ReviseHourEntryDto, {
+      ...body,
+      justification: "  Duas horas.  ",
+    });
+    expect(fields).toEqual([]);
+    expect(instance.justification).toBe("Duas horas.");
+
+    expect(
+      (await check(ReviseHourEntryDto, { ...body, justification: "a".repeat(500) })).fields,
+    ).toEqual([]);
+    for (const justification of ["", "   ", undefined, null, 42, "a".repeat(501)]) {
+      expect((await check(ReviseHourEntryDto, { ...body, justification })).fields).toEqual([
+        "justification",
+      ]);
+    }
+  });
+
+  it("drops what is not the validated minutes or the justification: the entry changes nothing else", async () => {
+    const { instance, fields } = await check(ReviseHourEntryDto, {
+      ...body,
+      date: "2026-03-01",
+      activity: "Outra atividade",
+      category: "meeting",
+      declaredMinutes: 30,
+      status: "rejected",
+    });
+
+    expect(fields).toEqual([]);
+    expect(Object.keys(instance).sort()).toEqual(["justification", "validatedMinutes"]);
   });
 });
 

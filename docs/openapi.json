@@ -3065,7 +3065,7 @@
             "type": "string"
           },
           "fromMinutes": {
-            "description": "The minutes before (declared, for a review or a removal); null for a creation.",
+            "description": "The minutes before: the declared ones for a first review or a removal; the validated minutes the entry had (0 if it was rejected) for a revision. Null for a creation.",
             "example": 240,
             "nullable": true,
             "type": "integer"
@@ -3076,7 +3076,7 @@
                 "$ref": "#/components/schemas/HourEntryStatus"
               }
             ],
-            "description": "The status before; null for a creation.",
+            "description": "The status before; null for a creation. Not pending for a revision of the validated minutes of a reviewed entry: that is what tells it from the first review.",
             "example": "pending",
             "nullable": true
           },
@@ -3091,7 +3091,7 @@
             "type": "string"
           },
           "note": {
-            "description": "The justification of an adjustment or the reason of a rejection. Null otherwise.",
+            "description": "The justification of an adjustment or of a revision, also on an approval that comes from a revision (the entry itself keeps no reviewNote then), or the reason of a rejection. Null otherwise.",
             "example": "A reunião durou duas horas, conforme a ata.",
             "nullable": true,
             "type": "string"
@@ -3118,7 +3118,7 @@
                 "$ref": "#/components/schemas/HourEntryEventType"
               }
             ],
-            "description": "created, approved, adjusted, rejected, removed or reversed. reversed: the hours of a presence were reversed, by a correction of the attendance or the cancellation of the lesson. The history cannot be edited or deleted.",
+            "description": "created, approved, adjusted, rejected, removed or reversed. reversed: the hours of a presence were reversed, by a correction of the attendance or the cancellation of the lesson. approved and adjusted are also what a revision of the validated minutes of a reviewed entry records: there, fromStatus is not pending. The history cannot be edited or deleted.",
             "example": "adjusted"
           }
         },
@@ -3137,7 +3137,7 @@
         "type": "object"
       },
       "HourEntryEventType": {
-        "description": "created, approved, adjusted, rejected, removed or reversed. reversed: the hours of a presence were reversed, by a correction of the attendance or the cancellation of the lesson. The history cannot be edited or deleted.",
+        "description": "created, approved, adjusted, rejected, removed or reversed. reversed: the hours of a presence were reversed, by a correction of the attendance or the cancellation of the lesson. approved and adjusted are also what a revision of the validated minutes of a reviewed entry records: there, fromStatus is not pending. The history cannot be edited or deleted.",
         "enum": [
           "created",
           "approved",
@@ -3239,20 +3239,20 @@
             "type": "string"
           },
           "reviewNote": {
-            "description": "Justification of an adjustment or reason of a rejection. Null otherwise.",
+            "description": "Justification of the last adjustment or revision that left the entry adjusted, or reason of a rejection. Null otherwise, also for an entry revised back to its declared minutes: that justification stays in the history.",
             "example": null,
             "nullable": true,
             "type": "string"
           },
           "reviewedAt": {
-            "description": "When the entry was reviewed. Null while it is pending.",
+            "description": "When the entry was reviewed, or last revised. Null while it is pending.",
             "example": null,
             "format": "date-time",
             "nullable": true,
             "type": "string"
           },
           "reviewedById": {
-            "description": "Id of the person who reviewed the entry. Null while it is pending.",
+            "description": "Id of the person who reviewed the entry; of the last one who revised it, if it was revised. Null while it is pending.",
             "example": null,
             "format": "uuid",
             "nullable": true,
@@ -3264,7 +3264,7 @@
                 "$ref": "#/components/schemas/HourEntryStatus"
               }
             ],
-            "description": "pending until coordination reviews it; approved, adjusted (approved with other minutes) or rejected afterwards. Only a pending entry can be removed.",
+            "description": "pending until coordination reviews it; approved, adjusted (approved with other minutes) or rejected afterwards. Coordination can revise the validated minutes of a reviewed entry: it becomes adjusted, or approved again when they equal the declared minutes. Only a pending entry can be removed.",
             "example": "pending"
           },
           "updatedAt": {
@@ -3303,7 +3303,7 @@
         "type": "object"
       },
       "HourEntryStatus": {
-        "description": "pending until coordination reviews it; approved, adjusted (approved with other minutes) or rejected afterwards. Only a pending entry can be removed.",
+        "description": "pending until coordination reviews it; approved, adjusted (approved with other minutes) or rejected afterwards. Coordination can revise the validated minutes of a reviewed entry: it becomes adjusted, or approved again when they equal the declared minutes. Only a pending entry can be removed.",
         "enum": [
           "pending",
           "approved",
@@ -5683,20 +5683,20 @@
             "type": "string"
           },
           "reviewNote": {
-            "description": "Justification of an adjustment or reason of a rejection. Null otherwise.",
+            "description": "Justification of the last adjustment or revision that left the entry adjusted, or reason of a rejection. Null otherwise, also for an entry revised back to its declared minutes: that justification stays in the history.",
             "example": null,
             "nullable": true,
             "type": "string"
           },
           "reviewedAt": {
-            "description": "When the entry was reviewed. Null while it is pending.",
+            "description": "When the entry was reviewed, or last revised. Null while it is pending.",
             "example": null,
             "format": "date-time",
             "nullable": true,
             "type": "string"
           },
           "reviewedById": {
-            "description": "Id of the person who reviewed the entry. Null while it is pending.",
+            "description": "Id of the person who reviewed the entry; of the last one who revised it, if it was revised. Null while it is pending.",
             "example": null,
             "format": "uuid",
             "nullable": true,
@@ -5708,7 +5708,7 @@
                 "$ref": "#/components/schemas/HourEntryStatus"
               }
             ],
-            "description": "pending until coordination reviews it; approved, adjusted (approved with other minutes) or rejected afterwards. Only a pending entry can be removed.",
+            "description": "pending until coordination reviews it; approved, adjusted (approved with other minutes) or rejected afterwards. Coordination can revise the validated minutes of a reviewed entry: it becomes adjusted, or approved again when they equal the declared minutes. Only a pending entry can be removed.",
             "example": "pending"
           },
           "updatedAt": {
@@ -7093,6 +7093,29 @@
           "date",
           "startTime",
           "endTime"
+        ],
+        "type": "object"
+      },
+      "ReviseHourEntryDto": {
+        "properties": {
+          "justification": {
+            "description": "Why the validated minutes changed. Required, trimmed; blank is refused. It always goes to the history of the entry; it is also the reviewNote the member sees in her statement, unless the entry goes back to approved, which keeps no reviewNote.",
+            "example": "A ata mostra que a reunião durou duas horas, não quatro.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "validatedMinutes": {
+            "description": "The new validated minutes, a whole number from 1 to 1440, different from the current validated minutes (else 400 VALIDATED_MINUTES_UNCHANGED). Equal to the declared minutes, the entry goes back to approved; any other value leaves it adjusted. More than declared is allowed; 0 is not (rejecting a reviewed entry is another flow).",
+            "example": 120,
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "validatedMinutes",
+          "justification"
         ],
         "type": "object"
       },
@@ -13227,7 +13250,7 @@
                 }
               }
             },
-            "description": "Every row of the history, oldest first (created, approved, adjusted, rejected, removed), with who and when."
+            "description": "Every row of the history, oldest first (created, approved, adjusted, rejected, removed), with who and when. A revision of the validated minutes is an approved or adjusted row whose fromStatus is not pending."
           },
           "400": {
             "content": {
@@ -13370,6 +13393,108 @@
               }
             },
             "description": "SELF_REVIEW_NOT_ALLOWED | ENTRY_NOT_PENDING"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": ""
+          }
+        },
+        "tags": [
+          "hours"
+        ]
+      }
+    },
+    "/hour-entries/{id}/revise": {
+      "patch": {
+        "operationId": "reviseHourEntry",
+        "parameters": [
+          {
+            "description": "Id of a reviewed (approved, adjusted or rejected) hour entry.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviseHourEntryDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HourEntryResponseDto"
+                }
+              }
+            },
+            "description": "The entry with the new validated minutes, the declared ones kept: adjusted, with the justification as reviewNote, or approved, with no reviewNote, when they equal the declared minutes. reviewedById and reviewedAt are who revised it and when."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "VALIDATION_FAILED | VALIDATED_MINUTES_UNCHANGED"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "FORBIDDEN: a director or a member (hours.review is only for coordination and the superadmin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "HOUR_ENTRY_NOT_FOUND: malformed, unknown, removed or reversed."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "SELF_REVIEW_NOT_ALLOWED | ENTRY_NOT_REVIEWED (still pending: review it instead)"
           },
           "500": {
             "content": {

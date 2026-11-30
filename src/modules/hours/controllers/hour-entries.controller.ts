@@ -22,6 +22,7 @@ import { HourEntryResponseDto } from "../dto/hour-entry.response.dto";
 import { ListHourEntriesQueryDto } from "../dto/list-hour-entries-query.dto";
 import { MemberHourEntryResponseDto } from "../dto/member-hour-entry.response.dto";
 import { RejectHourEntryDto } from "../dto/reject-hour-entry.dto";
+import { ReviseHourEntryDto } from "../dto/revise-hour-entry.dto";
 import { ValidateHourEntriesDto } from "../dto/validate-hour-entries.dto";
 import { hourEntryNotFound } from "../services/hour-entry-errors";
 import { HoursReviewService } from "../services/hours-review.service";
@@ -36,8 +37,10 @@ const REVIEW_FORBIDDEN =
 /**
  * The hour entries of the team (E7, GUS-164):
  * - the queue of validation, with hours.viewOthers (a director reads her department);
- * - the review (validate a batch, adjust, reject), only with hours.review, which the AuthGuard
- *   decides (`all` or `none`);
+ * - the review of a pending entry (validate a batch, adjust, reject), only with hours.review, which
+ *   the AuthGuard decides (`all` or `none`);
+ * - the revision of an entry already reviewed, which corrects its validated minutes with a
+ *   justification (GUS-208), with the same permission;
  * - the history of an entry, for its person and for hours.viewOthers within its scope.
  *
  * There is still no route that edits the declared fields of an entry.
@@ -148,6 +151,39 @@ export class HourEntriesController {
     return this.reviewService.rejectEntry(id, dto, actor);
   }
 
+  @Patch(":id/revise")
+  @RequirePermission(Permission.HOURS_REVIEW)
+  @ApiParam({
+    name: "id",
+    format: "uuid",
+    description: "Id of a reviewed (approved, adjusted or rejected) hour entry.",
+  })
+  @ApiOkResponse({
+    type: HourEntryResponseDto,
+    description:
+      "The entry with the new validated minutes, the declared ones kept: adjusted, with the justification as reviewNote, or approved, with no reviewNote, when they equal the declared minutes. reviewedById and reviewedAt are who revised it and when.",
+  })
+  @ApiBadRequestResponse({
+    type: ApiErrorDto,
+    description: "VALIDATION_FAILED | VALIDATED_MINUTES_UNCHANGED",
+  })
+  @ApiForbiddenResponse({ type: ApiErrorDto, description: REVIEW_FORBIDDEN })
+  @ApiNotFoundResponse({
+    type: ApiErrorDto,
+    description: "HOUR_ENTRY_NOT_FOUND: malformed, unknown, removed or reversed.",
+  })
+  @ApiConflictResponse({
+    type: ApiErrorDto,
+    description: "SELF_REVIEW_NOT_ALLOWED | ENTRY_NOT_REVIEWED (still pending: review it instead)",
+  })
+  reviseHourEntry(
+    @Param("id", HOUR_ENTRY_ID) id: string,
+    @Body() dto: ReviseHourEntryDto,
+    @CurrentUser() actor: AuthUser,
+  ): Promise<HourEntryResponseDto> {
+    return this.reviewService.reviseEntry(id, dto, actor);
+  }
+
   @Get(":id/history")
   @RequirePermission(Permission.ACCOUNT_MANAGE_OWN)
   @ApiParam({ name: "id", format: "uuid", description: "Id of an hour entry, removed included." })
@@ -155,7 +191,7 @@ export class HourEntriesController {
     type: HourEntryEventResponseDto,
     isArray: true,
     description:
-      "Every row of the history, oldest first (created, approved, adjusted, rejected, removed), with who and when.",
+      "Every row of the history, oldest first (created, approved, adjusted, rejected, removed), with who and when. A revision of the validated minutes is an approved or adjusted row whose fromStatus is not pending.",
   })
   @ApiNotFoundResponse({
     type: ApiErrorDto,

@@ -62,7 +62,7 @@ export class HourEntryResponseDto {
     enumName: "HourEntryStatus",
     example: HourEntryStatus.PENDING,
     description:
-      "pending until coordination reviews it; approved, adjusted (approved with other minutes) or rejected afterwards. Only a pending entry can be removed.",
+      "pending until coordination reviews it; approved, adjusted (approved with other minutes) or rejected afterwards. Coordination can revise the validated minutes of a reviewed entry: it becomes adjusted, or approved again when they equal the declared minutes. Only a pending entry can be removed.",
   })
   status!: HourEntryStatus;
 
@@ -115,7 +115,8 @@ export class HourEntryResponseDto {
     type: String,
     nullable: true,
     example: null,
-    description: "Justification of an adjustment or reason of a rejection. Null otherwise.",
+    description:
+      "Justification of the last adjustment or revision that left the entry adjusted, or reason of a rejection. Null otherwise, also for an entry revised back to its declared minutes: that justification stays in the history.",
   })
   reviewNote!: string | null;
 
@@ -124,7 +125,8 @@ export class HourEntryResponseDto {
     format: "uuid",
     nullable: true,
     example: null,
-    description: "Id of the person who reviewed the entry. Null while it is pending.",
+    description:
+      "Id of the person who reviewed the entry; of the last one who revised it, if it was revised. Null while it is pending.",
   })
   reviewedById!: string | null;
 
@@ -133,7 +135,7 @@ export class HourEntryResponseDto {
     format: "date-time",
     nullable: true,
     example: null,
-    description: "When the entry was reviewed. Null while it is pending.",
+    description: "When the entry was reviewed, or last revised. Null while it is pending.",
   })
   reviewedAt!: Date | null;
 

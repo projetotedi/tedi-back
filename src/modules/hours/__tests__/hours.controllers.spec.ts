@@ -22,6 +22,7 @@ import { MyHoursController } from "../controllers/my-hours.controller";
 import { CreateHourEntryDto } from "../dto/create-hour-entry.dto";
 import { HourEntryResponseDto } from "../dto/hour-entry.response.dto";
 import { HoursSummaryResponseDto } from "../dto/hours-summary.response.dto";
+import { ReviseHourEntryDto } from "../dto/revise-hour-entry.dto";
 import { HourEntryCategory } from "../enums/hour-entry-category.enum";
 import { HourEntryStatus } from "../enums/hour-entry-status.enum";
 import { HoursExportService } from "../services/hours-export.service";
@@ -471,6 +472,7 @@ describe("hours controllers", () => {
       ["validateHourEntries", Permission.HOURS_REVIEW],
       ["adjustHourEntry", Permission.HOURS_REVIEW],
       ["rejectHourEntry", Permission.HOURS_REVIEW],
+      ["reviseHourEntry", Permission.HOURS_REVIEW],
       ["getHourEntryHistory", Permission.ACCOUNT_MANAGE_OWN],
     ] as const)("protects HourEntriesController.%s with %s and no @Roles", (name, permission) => {
       const handler = HourEntriesController.prototype[name];
@@ -505,6 +507,12 @@ describe("hours controllers", () => {
         path: ":id/reject",
       },
       {
+        name: "reviseHourEntry",
+        route: "PATCH /hour-entries/:id/revise",
+        method: RequestMethod.PATCH,
+        path: ":id/revise",
+      },
+      {
         name: "getHourEntryHistory",
         route: "GET /hour-entries/:id/history",
         method: RequestMethod.GET,
@@ -519,7 +527,7 @@ describe("hours controllers", () => {
       expect(Reflect.getMetadata(HTTP_CODE_METADATA, handler)).toBeUndefined();
     });
 
-    it("has no route that edits the declared fields of an entry: only the review routes patch it", () => {
+    it("has no route that edits the declared fields of an entry: only the review routes and the revision of the validated minutes patch it", () => {
       const patches = Object.getOwnPropertyNames(HourEntriesController.prototype).filter(
         (name) =>
           name !== "constructor" &&
@@ -529,12 +537,32 @@ describe("hours controllers", () => {
           ) === RequestMethod.PATCH,
       );
 
-      expect(patches.sort()).toEqual(["adjustHourEntry", "rejectHourEntry", "validateHourEntries"]);
+      expect(patches.sort()).toEqual([
+        "adjustHourEntry",
+        "rejectHourEntry",
+        "reviseHourEntry",
+        "validateHourEntries",
+      ]);
       expect(methodsOf(HourEntriesController)).not.toContain(RequestMethod.PUT);
       expect(methodsOf(HourEntriesController)).not.toContain(RequestMethod.DELETE);
     });
 
-    it.each(["adjustHourEntry", "rejectHourEntry", "getHourEntryHistory"] as const)(
+    it("takes the body of reviseHourEntry as the ReviseHourEntryDto, whose whitelist leaves only the validated minutes and the justification to change", () => {
+      const types: unknown = Reflect.getMetadata(
+        "design:paramtypes",
+        HourEntriesController.prototype,
+        "reviseHourEntry",
+      );
+
+      expect(types).toEqual([String, ReviseHourEntryDto, Object]);
+    });
+
+    it.each([
+      "adjustHourEntry",
+      "rejectHourEntry",
+      "reviseHourEntry",
+      "getHourEntryHistory",
+    ] as const)(
       "answers 404 HOUR_ENTRY_NOT_FOUND to a malformed id of %s, through the pipe of the route",
       async (name) => {
         const pipes = idPipesOf(HourEntriesController, name);
@@ -559,6 +587,7 @@ describe("hours controllers", () => {
         validateEntries: jest.fn(),
         adjustEntry: jest.fn(),
         rejectEntry: jest.fn(),
+        reviseEntry: jest.fn(),
       };
       const viewService = { listEntries: jest.fn(), getHistory: jest.fn() };
       const controller = new HourEntriesController(
@@ -592,6 +621,15 @@ describe("hours controllers", () => {
         expect(reviewService.rejectEntry).toHaveBeenCalledWith(ENTRY_ID, reject, ACTOR);
       });
 
+      it("passes the id, the body and the actor to the review service on reviseHourEntry", async () => {
+        reviewService.reviseEntry.mockResolvedValue(entry);
+        const revise = { validatedMinutes: 90, justification: "A ata mostra uma hora e meia." };
+
+        await expect(controller.reviseHourEntry(ENTRY_ID, revise, ACTOR)).resolves.toBe(entry);
+
+        expect(reviewService.reviseEntry).toHaveBeenCalledWith(ENTRY_ID, revise, ACTOR);
+      });
+
       it("passes the actor and the query to the view service on listPendingHourEntries, and the id on getHourEntryHistory", async () => {
         const page = { data: [], total: 0, page: 1, limit: 20 };
         viewService.listEntries.mockResolvedValue(page);
@@ -608,9 +646,17 @@ describe("hours controllers", () => {
       it("passes the failure of the review service on as it is", async () => {
         const failure = new HttpException({ error: "SELF_REVIEW_NOT_ALLOWED" }, 409);
         reviewService.adjustEntry.mockRejectedValueOnce(failure);
+        reviewService.reviseEntry.mockRejectedValueOnce(failure);
 
         await expect(
           controller.adjustHourEntry(
+            ENTRY_ID,
+            { validatedMinutes: 120, justification: "Duas horas." },
+            ACTOR,
+          ),
+        ).rejects.toBe(failure);
+        await expect(
+          controller.reviseHourEntry(
             ENTRY_ID,
             { validatedMinutes: 120, justification: "Duas horas." },
             ACTOR,
