@@ -12,6 +12,7 @@ import {
 import { AdjustHourEntryDto } from "../dto/adjust-hour-entry.dto";
 import { HourEntryResponseDto } from "../dto/hour-entry.response.dto";
 import { RejectHourEntryDto } from "../dto/reject-hour-entry.dto";
+import { ReviseHourEntryDto } from "../dto/revise-hour-entry.dto";
 import { ValidateHourEntriesDto } from "../dto/validate-hour-entries.dto";
 import { HourEntryEvent } from "../entities/hour-entry-event.entity";
 import { HourEntry } from "../entities/hour-entry.entity";
@@ -22,9 +23,11 @@ import {
   adjustedMinutesUnchanged,
   duplicateHourEntry,
   entryNotPendingForReview,
+  entryNotReviewed,
   hourEntriesNotFound,
   hourEntryNotFound,
   selfReviewNotAllowed,
+  validatedMinutesUnchanged,
 } from "./hour-entry-errors";
 import { findCancelledLessonIds } from "./hour-entry-lessons";
 import { toHourEntryResponse } from "./hour-entry-response.mapper";
@@ -32,15 +35,28 @@ import { toHourEntryResponse } from "./hour-entry-response.mapper";
 /** The statuses a review leads to. */
 type ReviewStatus = Exclude<HourEntryStatus, HourEntryStatus.PENDING>;
 
-/** What a review writes on a pending entry. */
+/** What a review, or a revision, writes on an entry. */
 interface Review {
   status: ReviewStatus;
   validatedMinutes: number;
-  /** The justification of an adjustment or the reason of a rejection; null for an approval. */
+  /**
+   * What the reviewer wrote: the justification of an adjustment or of a revision, the reason of a
+   * rejection; null for an approval of the queue. The history keeps it as it is; the entry keeps it
+   * only where `storedNoteOf` says so.
+   */
   note: string | null;
 }
 
-/** Who reviewed and when: the same for every entry, row of history and audit event of a call. */
+/** Where an entry stood before a review: its status and the minutes it was worth. */
+interface ReviewFrom {
+  status: HourEntryStatus;
+  minutes: number | null;
+}
+
+/**
+ * Who reviewed (or revised) and when: the same for every entry, row of history and audit event of
+ * a call.
+ */
 interface ReviewStamp {
   reviewerId: string;
   now: Date;
@@ -79,6 +95,58 @@ function approvalOf(entry: HourEntry): Review {
   return { status: HourEntryStatus.APPROVED, validatedMinutes: entry.declaredMinutes, note: null };
 }
 
+/**
+ * The revision of an entry (GUS-208): the validated minutes and the justification of the body. The
+ * entry goes back to approved when the minutes are its declared ones, and is adjusted otherwise.
+ * Never rejected: the minutes of the body are at least 1.
+ */
+function revisionOf(entry: HourEntry, dto: ReviseHourEntryDto): Review {
+  return {
+    status:
+      dto.validatedMinutes === entry.declaredMinutes
+        ? HourEntryStatus.APPROVED
+        : HourEntryStatus.ADJUSTED,
+    validatedMinutes: dto.validatedMinutes,
+    note: dto.justification,
+  };
+}
+
+/** A pending entry starts its first review from pending and the minutes it declared. */
+function pendingFrom(entry: HourEntry): ReviewFrom {
+  return { status: HourEntryStatus.PENDING, minutes: entry.declaredMinutes };
+}
+
+/**
+ * A reviewed entry starts its revision from the status and the validated minutes it has (0 for a
+ * rejected one).
+ */
+function reviewedFrom(entry: HourEntry): ReviewFrom {
+  return { status: entry.status, minutes: entry.validatedMinutes };
+}
+
+/**
+ * The note the entry keeps (`review_note`): only an adjusted or a rejected entry has one
+ * (`ck_hour_entries_review_note`). An entry revised back to its declared minutes is approved and
+ * keeps none: its justification stays in the history.
+ */
+function storedNoteOf(review: Review): string | null {
+  return review.status === HourEntryStatus.ADJUSTED || review.status === HourEntryStatus.REJECTED
+    ? review.note
+    : null;
+}
+
+/** The columns a review writes on the entry it reviews, one entry at a time. */
+function reviewColumnsOf(review: Review, stamp: ReviewStamp) {
+  return {
+    status: review.status,
+    validatedMinutes: review.validatedMinutes,
+    reviewNote: storedNoteOf(review),
+    reviewedById: stamp.reviewerId,
+    reviewedAt: stamp.now,
+    updatedAt: stamp.now,
+  };
+}
+
 /** The positions (`ids.<i>`) of the ids that repeat an earlier one of the body. */
 function repeatedPositions(ids: readonly string[]): string[] {
   const seen = new Set<string>();
@@ -94,10 +162,15 @@ function positionsWhere<T>(items: readonly T[], matches: (item: T) => boolean): 
   return items.flatMap((item, index) => (matches(item) ? [`ids.${index}`] : []));
 }
 
-/** The row of history of a review: from pending and the declared minutes to the review. */
+/**
+ * The row of history of a review: from where the entry stood (`from`) to the review. The `note` of
+ * the row is what the reviewer wrote, apart from the note the entry keeps: an entry revised back to
+ * its declared minutes keeps none, and its justification is only here.
+ */
 function historyRowOf(
   manager: EntityManager,
   entry: HourEntry,
+  from: ReviewFrom,
   review: Review,
   stamp: ReviewStamp,
 ): HourEntryEvent {
@@ -105,14 +178,29 @@ function historyRowOf(
     hourEntryId: entry.id,
     type: reviewEventOf(review.status).eventType,
     actorId: stamp.reviewerId,
-    fromStatus: HourEntryStatus.PENDING,
+    fromStatus: from.status,
     toStatus: review.status,
-    fromMinutes: entry.declaredMinutes,
+    fromMinutes: from.minutes,
     toMinutes: review.validatedMinutes,
     note: review.note,
     createdAt: stamp.now,
     updatedAt: stamp.now,
   });
+}
+
+/** What the audit event of a review says the entry became. No free text: the note stays out. */
+function reviewedSnapshotOf(
+  entry: HourEntry,
+  review: Review,
+  stamp: ReviewStamp,
+): Record<string, unknown> {
+  return {
+    personId: entry.personId,
+    status: review.status,
+    declaredMinutes: entry.declaredMinutes,
+    validatedMinutes: review.validatedMinutes,
+    reviewedById: stamp.reviewerId,
+  };
 }
 
 /** The audit event of a review. No free text: the note stays out (RNF-13). */
@@ -122,13 +210,31 @@ function auditEventOf(entry: HourEntry, review: Review, stamp: ReviewStamp): Aud
     actorId: stamp.reviewerId,
     hourEntryId: entry.id,
     before: { status: HourEntryStatus.PENDING, validatedMinutes: null },
-    after: {
-      personId: entry.personId,
-      status: review.status,
-      declaredMinutes: entry.declaredMinutes,
-      validatedMinutes: review.validatedMinutes,
-      reviewedById: stamp.reviewerId,
+    after: reviewedSnapshotOf(entry, review, stamp),
+    occurredAt: stamp.now,
+  });
+}
+
+/**
+ * The audit event of a revision (GUS-208), whatever status it leaves the entry in: `before` is the
+ * entry as it was read, before the revision, with who reviewed it last. No free text: the
+ * justification stays out (RNF-13).
+ */
+function revisionAuditEventOf(
+  entry: HourEntry,
+  review: Review,
+  stamp: ReviewStamp,
+): AuditableActionEvent {
+  return buildHourEntryAuditEvent({
+    action: AuditableAction.HOUR_ENTRY_REVISED,
+    actorId: stamp.reviewerId,
+    hourEntryId: entry.id,
+    before: {
+      status: entry.status,
+      validatedMinutes: entry.validatedMinutes,
+      reviewedById: entry.reviewedById,
     },
+    after: reviewedSnapshotOf(entry, review, stamp),
     occurredAt: stamp.now,
   });
 }
@@ -147,7 +253,7 @@ function reviewedResponse(
     ...toHourEntryResponse(entry, cancelledLessonIds),
     status: review.status,
     validatedMinutes: review.validatedMinutes,
-    reviewNote: review.note,
+    reviewNote: storedNoteOf(review),
     reviewedById: stamp.reviewerId,
     reviewedAt: stamp.now,
     updatedAt: stamp.now,
@@ -156,8 +262,10 @@ function reviewedResponse(
 
 /**
  * The review of hour entries by coordination (GUS-164): validate a batch, adjust and reject. Only a
- * pending entry is reviewed, nobody reviews her own hours (the person of the entry, whoever logged
- * it), and a review is final.
+ * pending entry goes through those, and nobody reviews her own hours (the person of the entry,
+ * whoever logged it). A review is not the last word (GUS-208): `reviseEntry` corrects the validated
+ * minutes of an entry already reviewed, with a justification and a row of history. The declared
+ * minutes never change (RN-05).
  *
  * hours.review is `all` or `none` in the matrix, so the AuthGuard decides who reviews and this
  * service does not ask the PermissionPolicy (docs/ARCHITECTURE.md section 14). If the matrix ever
@@ -233,7 +341,9 @@ export class HoursReviewService {
         .execute();
       await manager.save(
         HourEntryEvent,
-        locked.map((entry) => historyRowOf(manager, entry, approvalOf(entry), stamp)),
+        locked.map((entry) =>
+          historyRowOf(manager, entry, pendingFrom(entry), approvalOf(entry), stamp),
+        ),
       );
 
       return entries;
@@ -287,6 +397,62 @@ export class HoursReviewService {
   }
 
   /**
+   * `PATCH /hour-entries/:id/revise` (GUS-208): coordination corrects the validated minutes of an
+   * entry that was already reviewed (approved, adjusted or rejected), of any member and of any
+   * origin (the lesson hours of an attendance too), with a justification. The declared minutes, the
+   * day, the activity and the category never change (RN-05).
+   *
+   * The minutes of the body equal to the declared ones send the entry back to approved, with no
+   * review note: the justification stays only in the history. Any other value leaves it adjusted,
+   * with the justification as review note, which the member sees in her statement. A rejected entry
+   * is reopened that way; none is revised into rejected, since the minimum is 1. `reviewedById` and
+   * `reviewedAt` become who revised and when; whoever reviewed before is in the history, which gets
+   * one row from the status and the validated minutes the entry had to the new ones (approved or
+   * adjusted, with `fromStatus` other than pending), with the justification as its note.
+   *
+   * Errors, in the order they are answered: 404 HOUR_ENTRY_NOT_FOUND for a malformed id (the pipe of
+   * the route), 400 VALIDATION_FAILED (the DTO), 404 HOUR_ENTRY_NOT_FOUND (unknown, removed or
+   * reversed), 409 SELF_REVIEW_NOT_ALLOWED, 409 ENTRY_NOT_REVIEWED (still pending) and 400
+   * VALIDATED_MINUTES_UNCHANGED (the same validated minutes the entry has).
+   *
+   * The entry is read FOR UPDATE, the lock of the review and of the reversal of the attendance, so a
+   * revision and a reversal (or two revisions, or a revision and the first review) of the same entry
+   * run one after the other, and the one that waits sees the other's result. Two coordinators at
+   * the same time: the last one wins, there is no optimistic check, and the history keeps both. The
+   * instant is read after the lock, not before the transaction as in the first review: the history is
+   * read by `created_at` and tells a chain of revisions, so their instants have to follow the order
+   * in which they were applied. Emits HOUR_ENTRY_REVISED after the commit, without the justification
+   * (RNF-13).
+   */
+  async reviseEntry(
+    requestedId: string,
+    dto: ReviseHourEntryDto,
+    actor: AuthUser,
+  ): Promise<HourEntryResponseDto> {
+    const { entry, review, stamp } = await this.dataSource.transaction(async (manager) => {
+      const locked = await manager.findOne(HourEntry, {
+        where: { id: requestedId },
+        lock: { mode: "pessimistic_write" },
+      });
+      if (locked === null) throw hourEntryNotFound();
+      if (locked.personId === actor.id) throw selfReviewNotAllowed();
+      if (locked.status === HourEntryStatus.PENDING) throw entryNotReviewed();
+      if (dto.validatedMinutes === locked.validatedMinutes) throw validatedMinutesUnchanged();
+
+      const stamp: ReviewStamp = { reviewerId: actor.id, now: this.clock.now() };
+      const review = revisionOf(locked, dto);
+      await manager.update(HourEntry, { id: locked.id }, reviewColumnsOf(review, stamp));
+      await manager.save(historyRowOf(manager, locked, reviewedFrom(locked), review, stamp));
+
+      return { entry: locked, review, stamp };
+    });
+
+    this.eventEmitter.emit(AUDITABLE_ACTION_EVENT, revisionAuditEventOf(entry, review, stamp));
+    const cancelled = await findCancelledLessonIds(this.lessons, [entry]);
+    return reviewedResponse(entry, review, stamp, cancelled);
+  }
+
+  /**
    * Reviews one entry, read FOR UPDATE. `requestedId` is only the key of the lookup (the pipe
    * accepts upper case): the write and the row of history use the id the database returns.
    */
@@ -312,19 +478,8 @@ export class HoursReviewService {
         throw adjustedMinutesUnchanged();
       }
 
-      await manager.update(
-        HourEntry,
-        { id: locked.id },
-        {
-          status: review.status,
-          validatedMinutes: review.validatedMinutes,
-          reviewNote: review.note,
-          reviewedById: stamp.reviewerId,
-          reviewedAt: stamp.now,
-          updatedAt: stamp.now,
-        },
-      );
-      await manager.save(historyRowOf(manager, locked, review, stamp));
+      await manager.update(HourEntry, { id: locked.id }, reviewColumnsOf(review, stamp));
+      await manager.save(historyRowOf(manager, locked, pendingFrom(locked), review, stamp));
 
       return locked;
     });

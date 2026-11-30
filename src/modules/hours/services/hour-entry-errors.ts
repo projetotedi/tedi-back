@@ -131,8 +131,9 @@ export function selfReviewNotAllowed(fields: readonly string[] = []): HttpExcept
 }
 
 /**
- * 409: only a pending entry can be reviewed; a reviewed one is final. The same code as the removal
- * (`entryNotPending`), with its own message. `fields` are the positions in a batch, empty for one.
+ * 409: only a pending entry can be reviewed; a reviewed one is corrected by the revision
+ * (`reviseEntry`, GUS-208). The same code as the removal (`entryNotPending`), with its own message.
+ * `fields` are the positions in a batch, empty for one.
  */
 export function entryNotPendingForReview(fields: readonly string[] = []): HttpException {
   return new HttpException(
@@ -156,6 +157,40 @@ export function adjustedMinutesUnchanged(): HttpException {
         {
           field: "validatedMinutes",
           message: "validatedMinutes must differ from the declared minutes",
+        },
+      ],
+    },
+    400,
+  );
+}
+
+/**
+ * 409: only an entry that was already reviewed can be revised (GUS-208); a pending one goes through
+ * the review (validate, adjust or reject).
+ */
+export function entryNotReviewed(): HttpException {
+  return new HttpException(
+    {
+      error: "ENTRY_NOT_REVIEWED",
+      message: "Only reviewed hour entries can be revised; review the pending entry instead.",
+    },
+    409,
+  );
+}
+
+/**
+ * 400: a revision changes the validated minutes; sending the ones the entry already has changes
+ * nothing, so it is refused instead of writing a row of history that says nothing (GUS-208).
+ */
+export function validatedMinutesUnchanged(): HttpException {
+  return new HttpException(
+    {
+      error: "VALIDATED_MINUTES_UNCHANGED",
+      message: "validatedMinutes must differ from the current validated minutes.",
+      details: [
+        {
+          field: "validatedMinutes",
+          message: "validatedMinutes must differ from the current validated minutes",
         },
       ],
     },

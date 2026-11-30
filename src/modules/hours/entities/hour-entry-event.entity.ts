@@ -11,8 +11,10 @@ import { HourEntryStatus } from "../enums/hour-entry-status.enum";
  *
  * `fromStatus`/`toStatus` and `fromMinutes`/`toMinutes` say what changed: a creation goes from
  * nothing to `pending` and the declared minutes; a removal goes from `pending` and the declared
- * minutes to nothing. The statuses reuse the Postgres enum of `hour_entries`. `note` is the
- * justification or the reason of a review (GUS-164): free text (RNF-13).
+ * minutes to nothing; a revision (GUS-208) goes from the status and the validated minutes the
+ * entry had. The statuses reuse the Postgres enum of `hour_entries`. `note` is the justification or
+ * the reason of a review (GUS-164) or of a revision, also when it sends the entry back to approved:
+ * free text (RNF-13).
  *
  * The foreign keys are declared by table name, as in HourEntry. The one to `hour_entries` is
  * `NO ACTION`: an entry with history is never deleted, only soft deleted.

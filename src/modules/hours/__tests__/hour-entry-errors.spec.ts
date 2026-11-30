@@ -6,6 +6,7 @@ import {
   duplicateHourEntry,
   entryNotPending,
   entryNotPendingForReview,
+  entryNotReviewed,
   hourEntriesNotFound,
   hourEntryDateInFuture,
   hourEntryNotFound,
@@ -13,6 +14,7 @@ import {
   memberNotFound,
   selfOnBehalfNotAllowed,
   selfReviewNotAllowed,
+  validatedMinutesUnchanged,
 } from "../services/hour-entry-errors";
 
 describe("hour entry errors", () => {
@@ -153,6 +155,30 @@ describe("hour entry errors", () => {
           {
             field: "validatedMinutes",
             message: "validatedMinutes must differ from the declared minutes",
+          },
+        ],
+      },
+    },
+    {
+      name: "entryNotReviewed",
+      build: entryNotReviewed,
+      status: 409,
+      body: {
+        error: "ENTRY_NOT_REVIEWED",
+        message: "Only reviewed hour entries can be revised; review the pending entry instead.",
+      },
+    },
+    {
+      name: "validatedMinutesUnchanged",
+      build: validatedMinutesUnchanged,
+      status: 400,
+      body: {
+        error: "VALIDATED_MINUTES_UNCHANGED",
+        message: "validatedMinutes must differ from the current validated minutes.",
+        details: [
+          {
+            field: "validatedMinutes",
+            message: "validatedMinutes must differ from the current validated minutes",
           },
         ],
       },
