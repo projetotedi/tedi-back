@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import { createHash, randomBytes } from "node:crypto";
+import { createInterface } from "node:readline/promises";
 import { config } from "dotenv";
 import { hash } from "argon2";
 import { DataSource, EntityManager, EntityTarget, ObjectLiteral } from "typeorm";
@@ -1180,7 +1181,50 @@ export async function seedDevData(
   });
 }
 
+export function describeTarget(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.DATABASE_URL) {
+    try {
+      const url = new URL(env.DATABASE_URL);
+      return `${url.hostname}${url.pathname}`;
+    } catch {
+      return "DATABASE_URL";
+    }
+  }
+  return `${env.DB_HOST ?? "localhost"}:${env.DB_PORT ?? 5432}/${env.DB_DATABASE ?? ""}`;
+}
+
+async function confirmManualRun(target: string): Promise<boolean> {
+  if (process.argv.includes("--yes") || process.argv.includes("-y")) return true;
+
+  if (!process.stdin.isTTY) {
+    console.error(
+      "[seed:dev] Run it from a terminal to confirm, or pass --yes (yarn seed:dev --yes).",
+    );
+    return false;
+  }
+
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await prompt.question(
+      `[seed:dev] Add development data to ${target}? Nothing is deleted. (y/N) `,
+    );
+    return ["y", "yes", "s", "sim"].includes(answer.trim().toLowerCase());
+  } finally {
+    prompt.close();
+  }
+}
+
 async function run(): Promise<void> {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("The development seed refuses to run with NODE_ENV=production.");
+  }
+
+  const target = describeTarget();
+  if (!(await confirmManualRun(target))) {
+    console.log("[seed:dev] Cancelled — nothing was written.");
+    return;
+  }
+
   const ds = AppDataSource;
   await ds.initialize();
 

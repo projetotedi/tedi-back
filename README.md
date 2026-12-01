@@ -32,10 +32,11 @@ O front (`tedi-front`) em `yarn dev` na porta 5173 já é aceito pelo CORS sem c
 
 ### Dados de desenvolvimento
 
-`yarn seed:dev` popula o banco local com um conjunto pequeno de dados de todos os módulos, cobrindo os estados de cada entidade: contas de cada perfil, cadastros de membro pendente, recusado e inativo, convites, planos de aula e cursos (com arquivados e pré-requisito), três turmas (concluída, em andamento e planejada) com alunos e matrículas, aulas passadas, futuras, canceladas e remarcadas, alocações, chamadas de membros e alunos (com justificativas e correções) e lançamentos de horas em todos os status e origens. As datas são relativas ao dia em que o seed roda.
+`yarn seed:dev`, rodado manualmente no terminal, popula o banco local com um conjunto pequeno de dados de todos os módulos, cobrindo os estados de cada entidade: contas de cada perfil, cadastros de membro pendente, recusado e inativo, convites, planos de aula e cursos (com arquivados e pré-requisito), três turmas (concluída, em andamento e planejada) com alunos e matrículas, aulas passadas, futuras, canceladas e remarcadas, alocações, chamadas de membros e alunos (com justificativas e correções) e lançamentos de horas em todos os status e origens. As datas são relativas ao dia em que o seed roda.
 
 - **Só adiciona.** Nunca apaga nem altera o que já está no banco; departamentos e edição com o mesmo nome são reaproveitados.
 - **Roda uma vez.** Se a pessoa com RA `seed-superadmin` já existe, o seed não faz nada. Para recriar, apague o banco (`docker compose down -v`) e rode as migrations de novo.
+- **Pede confirmação.** Mostra o banco de destino (host e nome, sem credenciais) e só grava se você responder `s`/`y`. Fora de um terminal interativo, só roda com `yarn seed:dev --yes`.
 - **Nunca em produção.** Recusa rodar com `NODE_ENV=production` e não entra no `start:prod`.
 
 Contas criadas (senha `Senha@123`, ou `DEV_SEED_PASSWORD` do `.env`), todas sem troca de senha pendente:
