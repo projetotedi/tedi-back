@@ -63,6 +63,7 @@ const SENSITIVE_VALUES = [
   "Ana Santos",
   "43988887777",
   "visual",
+  "cognitive",
   "Fonte ampliada",
   "Sentar perto do projetor",
 ];
@@ -78,7 +79,8 @@ const MARIA = {
   howFoundUs: "Indicação de uma amiga",
   emergencyContactName: "Ana Santos",
   emergencyContactPhone: "43988887777",
-  accessibilityNeed: "visual",
+  // Out of the order of the enum: stored and answered in that order.
+  accessibilityNeeds: ["cognitive", "visual"],
   supportResource: "Fonte ampliada",
   classNeeds: "Sentar perto do projetor",
 };
@@ -219,7 +221,7 @@ describe("StudentsController (e2e)", () => {
         howFoundUs: "Indicação de uma amiga",
         emergencyContactName: "Ana Santos",
         emergencyContactPhone: "43988887777",
-        accessibilityNeed: "visual",
+        accessibilityNeeds: ["visual", "cognitive"],
         supportResource: "Fonte ampliada",
         classNeeds: "Sentar perto do projetor",
         archivedAt: null,
@@ -244,7 +246,8 @@ describe("StudentsController (e2e)", () => {
       ]);
 
       const profiles: Array<Record<string, unknown>> = await dataSource.query(
-        `SELECT person_id, created_by_id, accessibility_need, archived_at
+        `SELECT person_id, created_by_id, accessibility_needs::text[] AS accessibility_needs,
+                archived_at
            FROM student_profiles WHERE person_id = $1`,
         [res.body.id],
       );
@@ -252,7 +255,7 @@ describe("StudentsController (e2e)", () => {
         {
           person_id: res.body.id,
           created_by_id: director.id,
-          accessibility_need: "visual",
+          accessibility_needs: ["visual", "cognitive"],
           archived_at: null,
         },
       ]);
@@ -267,7 +270,7 @@ describe("StudentsController (e2e)", () => {
 
       // Computed from the same calendar day the API uses, not a fixed number.
       expect(res.body.age).toBe(ageOn("1958-04-12", todayInAppTimeZone()));
-      expect(res.body.accessibilityNeed).toBe("none");
+      expect(res.body.accessibilityNeeds).toEqual([]);
       expect(res.body.email).toBeNull();
       expect(res.body.phone).toBeNull();
     });
@@ -283,6 +286,26 @@ describe("StudentsController (e2e)", () => {
       expect(fieldsOf(res.body)).toEqual(["birthDate"]);
       expect(await countRows("student_profiles")).toBe(0);
     });
+
+    it.each([
+      ["a repeated category", ["visual", "visual"]],
+      ["none, which is the empty list now", ["none"]],
+      ["a single category instead of a list", "visual"],
+      ["null", null],
+    ])(
+      "returns 400 VALIDATION_FAILED with field accessibilityNeeds for %s",
+      async (_, accessibilityNeeds) => {
+        const res = await request(app.getHttpServer())
+          .post("/students")
+          .set("Cookie", director.cookie)
+          .send({ name: "Maria Silva Santos", birthDate: "1958-04-12", accessibilityNeeds })
+          .expect(400);
+
+        expect(res.body.error).toBe("VALIDATION_FAILED");
+        expect(fieldsOf(res.body)).toEqual(["accessibilityNeeds"]);
+        expect(await countRows("student_profiles")).toBe(0);
+      },
+    );
 
     it("returns 400 VALIDATION_FAILED with field name when name is missing", async () => {
       const res = await request(app.getHttpServer())
@@ -377,7 +400,11 @@ describe("StudentsController (e2e)", () => {
       const res = await request(app.getHttpServer())
         .patch(`/students/${created.id}`)
         .set("Cookie", director.cookie)
-        .send({ phone: "(43) 91111-2222", education: "Ensino médio", accessibilityNeed: "hearing" })
+        .send({
+          phone: "(43) 91111-2222",
+          education: "Ensino médio",
+          accessibilityNeeds: ["hearing", "motor"],
+        })
         .expect(200);
 
       expect(res.body).toMatchObject({
@@ -387,7 +414,7 @@ describe("StudentsController (e2e)", () => {
         age: ageOn("1958-04-12", todayInAppTimeZone()),
         phone: "43911112222",
         education: "Ensino médio",
-        accessibilityNeed: "hearing",
+        accessibilityNeeds: ["hearing", "motor"],
         // Not sent: unchanged.
         email: "maria.santos@example.com",
         supportResource: "Fonte ampliada",
@@ -395,7 +422,8 @@ describe("StudentsController (e2e)", () => {
       });
 
       const rows: Array<Record<string, unknown>> = await dataSource.query(
-        `SELECT p.phone, s.education, s.accessibility_need, s.support_resource
+        `SELECT p.phone, s.education, s.accessibility_needs::text[] AS accessibility_needs,
+                s.support_resource
            FROM people p JOIN student_profiles s ON s.person_id = p.id WHERE p.id = $1`,
         [created.id],
       );
@@ -403,7 +431,7 @@ describe("StudentsController (e2e)", () => {
         {
           phone: "43911112222",
           education: "Ensino médio",
-          accessibility_need: "hearing",
+          accessibility_needs: ["hearing", "motor"],
           support_resource: "Fonte ampliada",
         },
       ]);

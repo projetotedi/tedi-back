@@ -71,7 +71,7 @@ const MARIA = {
   howFoundUs: "Indicação de uma amiga",
   emergencyContactName: "Ana Santos",
   emergencyContactPhone: "43988887777",
-  accessibilityNeed: "visual",
+  accessibilityNeeds: ["visual"],
   supportResource: "Fonte ampliada",
   classNeeds: "Sentar perto do projetor",
 };
@@ -198,7 +198,7 @@ describe("GET /students/:id (e2e)", () => {
         hasComputer: false,
         howFoundUs: "Indicação de uma amiga",
         emergencyContact: { name: "Ana Santos", phone: "43988887777" },
-        accessibilityNeed: "visual",
+        accessibilityNeeds: ["visual"],
         supportResource: "Fonte ampliada",
         classNeeds: "Sentar perto do projetor",
         createdAt: expect.any(String),

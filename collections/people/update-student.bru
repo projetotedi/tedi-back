@@ -29,7 +29,7 @@ body:json {
 docs {
   Edita os dados de um aluno. O :id é o id da Person do aluno.
   Requer cookie tedi_session e a permissão students.manage (@RequirePermission; diretoria, coordenação e superadmin). Membro recebe 403 FORBIDDEN.
-  Todos os campos são opcionais: omitir não altera, null limpa o campo. name, birthDate e accessibilityNeed podem ser omitidos, mas nunca enviados como null (400).
+  Todos os campos são opcionais: omitir não altera, null limpa o campo. name, birthDate e accessibilityNeeds podem ser omitidos, mas nunca enviados como null (400). accessibilityNeeds substitui a lista inteira; [] a esvazia; categoria repetida é 400.
   Corpo vazio, ou sem mudança de valor, responde 200 sem alterar nada.
   Aluno arquivado é somente leitura: 409 STUDENT_ARCHIVED (reative antes de editar).
   Retorna 200 StudentResponseDto, com age calculada na data de hoje.

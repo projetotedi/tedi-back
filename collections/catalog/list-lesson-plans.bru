@@ -1,0 +1,40 @@
+meta {
+  name: list-lesson-plans
+  type: http
+  seq: 13
+}
+
+get {
+  url: {{baseUrl}}/lesson-plans
+  body: none
+  auth: none
+}
+
+headers {
+  Accept: application/json
+}
+
+query {
+  page: 1
+  limit: 20
+  ~search: teclado
+  ~content: janela
+  ~usage: in_use
+  ~minDuration: 60
+  ~maxDuration: 120
+  ~excludeCourseId: 01952ef7-0000-7000-8000-000000000002
+  ~sort: title
+}
+
+docs {
+  Lista os planos de aula do catálogo, paginada, com busca e filtros (GUS-95). É a tela Planos de aula e o seletor da sequência de um curso, que manda excludeCourseId.
+  Requer cookie tedi_session e a permissão catalog.view (@RequirePermission; membro, diretoria, coordenação e superadmin).
+  Todos os parâmetros são opcionais e se combinam com E: ?page (padrão 1), ?limit (padrão 20, de 1 a 100), ?search (parte do título, sem diferenciar maiúsculas nem acentos, até 100 caracteres), ?content (parte do texto de algum conteúdo do plano, mesma regra), ?usage (in_use | unused | archived), ?minDuration e ?maxDuration (minutos, de 1 a 1440, pontas incluídas; maxDuration não pode ser menor que minDuration), ?excludeCourseId (UUID: deixa de fora os planos que já estão na sequência desse curso) e ?sort (title, o padrão, ou updatedAt, o plano alterado por último primeiro), sempre com o id como desempate.
+  ?usage: in_use traz os planos não arquivados que estão em ao menos um curso, unused os não arquivados que não estão em nenhum, e archived só os arquivados. Sem ?usage, a lista tem todos os planos não arquivados.
+  Cada item traz id, title, contents (na ordem), expectedDurationMinutes, materialUrl, courseCount, classCount, status (archived | in_use | unused), archivedAt e updatedAt.
+  courseCount é em quantos cursos o plano está na sequência, cursos arquivados inclusive e cursos excluídos fora: é o mesmo número da sequência e do usedIn do detalhe (get-lesson-plan).
+  classCount (GUS-175) é quantas turmas já usaram o plano: as turmas com ao menos uma aula gerada dele que não esteja cancelada, cada turma uma vez, turmas arquivadas inclusive e turmas excluídas fora. É sempre o número de itens de usedInClasses no detalhe do mesmo plano, e é 0 para o plano sem aula gerada. É lido uma vez para a página inteira, e não uma vez por plano.
+  status é archived quando o plano está arquivado e, senão, in_use quando courseCount > 0 e unused quando não. Só olha os cursos: classCount não muda o status nem os filtros (um plano tirado de todos os cursos, com aulas já geradas, é unused e tem classCount maior que 0).
+  Retorna 200 { data: LessonPlanListItemDto[], total, page, limit }.
+  Erros possíveis: 400 VALIDATION_FAILED (filtro inválido, ?usage ou ?sort que não existe, ?limit acima de 100, ?maxDuration abaixo de ?minDuration; details[].field), 401, 403 FORBIDDEN.
+}

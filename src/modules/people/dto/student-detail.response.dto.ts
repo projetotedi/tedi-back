@@ -1,5 +1,9 @@
 import { ApiProperty } from "@nestjs/swagger";
-import { AccessibilityNeed } from "../enums/accessibility-need.enum";
+import {
+  ACCESSIBILITY_NEED_ENUM_SCHEMA,
+  AccessibilityNeed,
+} from "../enums/accessibility-need.enum";
+import { PersonRefDto } from "./person-ref.response.dto";
 
 const NEEDS_DESCRIPTION = "What the person needs in class, never a diagnosis (RNF-13).";
 
@@ -15,15 +19,6 @@ export class EmergencyContactDto {
     description: "Digits only.",
   })
   phone!: string | null;
-}
-
-/** Id and name of a Person. Nothing else: no e-mail, RA, role or access data. */
-export class PersonRefDto {
-  @ApiProperty({ type: String, format: "uuid", example: "01999a3e-0000-7000-8000-0000000000aa" })
-  id!: string;
-
-  @ApiProperty({ type: String, example: "Carla Menezes" })
-  name!: string;
 }
 
 /**
@@ -88,10 +83,12 @@ export class StudentDetailDto {
   @ApiProperty({
     enum: AccessibilityNeed,
     enumName: "AccessibilityNeed",
-    example: AccessibilityNeed.VISUAL,
-    description: `Category. ${NEEDS_DESCRIPTION}`,
+    enumSchema: ACCESSIBILITY_NEED_ENUM_SCHEMA,
+    isArray: true,
+    example: [AccessibilityNeed.VISUAL],
+    description: `Categories, each once, in the order of the enum; empty means no need. ${NEEDS_DESCRIPTION}`,
   })
-  accessibilityNeed!: AccessibilityNeed;
+  accessibilityNeeds!: AccessibilityNeed[];
 
   @ApiProperty({
     type: String,

@@ -3,16 +3,18 @@ import { Transform } from "class-transformer";
 import {
   IsBoolean,
   IsEmail,
-  IsEnum,
   IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
   MaxLength,
-  ValidateIf,
 } from "class-validator";
 import { trim, trimLowerToNull, trimToNull } from "@shared/dto/transforms";
-import { AccessibilityNeed } from "../enums/accessibility-need.enum";
+import {
+  ACCESSIBILITY_NEED_ENUM_SCHEMA,
+  AccessibilityNeed,
+} from "../enums/accessibility-need.enum";
+import { IsAccessibilityNeeds } from "../validators/accessibility-needs.validator";
 import { IsBirthDate } from "../validators/is-birth-date.validator";
 import { normalizePhone, PHONE_DIGITS } from "../validators/phone";
 
@@ -118,13 +120,14 @@ export class CreateStudentDto {
   @ApiPropertyOptional({
     enum: AccessibilityNeed,
     enumName: "AccessibilityNeed",
-    default: AccessibilityNeed.NONE,
-    description: `Category. ${NEEDS_DESCRIPTION}`,
+    enumSchema: ACCESSIBILITY_NEED_ENUM_SCHEMA,
+    isArray: true,
+    default: [],
+    example: [AccessibilityNeed.VISUAL, AccessibilityNeed.HEARING],
+    description: `Categories, each once (a repeated one is 400 VALIDATION_FAILED); empty or omitted means no need, never null. Stored and answered in the order of the enum. ${NEEDS_DESCRIPTION}`,
   })
-  // null is rejected: "none" already means "no need". Only undefined (omitted) skips the check.
-  @ValidateIf((_, value) => value !== undefined)
-  @IsEnum(AccessibilityNeed)
-  accessibilityNeed?: AccessibilityNeed;
+  @IsAccessibilityNeeds()
+  accessibilityNeeds?: AccessibilityNeed[];
 
   @ApiPropertyOptional({
     type: String,

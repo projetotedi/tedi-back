@@ -1,0 +1,40 @@
+meta {
+  name: justify-member-absence
+  type: http
+  seq: 8
+}
+
+patch {
+  url: {{baseUrl}}/member-attendance/:id/justify
+  body: json
+  auth: none
+}
+
+params:path {
+  id: 01952ef7-0000-7000-8000-000000000016
+}
+
+headers {
+  Accept: application/json
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "reason": "health",
+    "note": "Consulta médica marcada."
+  }
+}
+
+docs {
+  Justifica a falta de um monitor ou professor numa aula (GUS-200), no espelho da falta de aluno (justify-absence). O :id é o attendanceId da linha da aula (list-member-attendance) ou do item do histórico do membro (get-member-attendance-history).
+  Requer cookie tedi_session e a permissão attendance.correct (@RequirePermission): diretoria, coordenação e superadmin, em qualquer aula. Membro recebe 403 FORBIDDEN, inclusive o professor da aula. Ninguém justifica a própria falta, em nenhum perfil: 403 SELF_ATTENDANCE_NOT_ALLOWED (o mesmo código de quem assina a própria presença).
+  Corpo: o mesmo da falta de aluno. reason obrigatório (health ou other) e note opcional (aparada, vazia vira null, até 500 caracteres). Só uma ausência é justificada: presença responde 409 MEMBER_ATTENDANCE_NOT_ABSENT (presença se corrige, não se justifica).
+  A falta continua falta: o status não muda, totals.absent do histórico continua contando a falta e ela não gera horas (nenhum lançamento em hour_entries). Grava também quem justificou e quando; quem assinou a presença (confirmedBy, confirmedAt) não muda. Justificar de novo substitui tudo (motivo, nota, quem e quando): a nota omitida ou vazia apaga a anterior; com o mesmo motivo e a mesma nota não muda nada (200, sem escrita e sem evento). Não há histórico da justificativa. Corrigir a presença para present (confirm-member-attendance) apaga a justificativa, e voltar para absent não a restaura.
+  A justificativa pode ter dado de saúde: nas listas, justification (motivo, nota, quem e quando) só vem para quem pode corrigir presença (attendance.correct); para os demais, inclusive o professor da aula e o próprio membro, vem null, e justified (sempre presente) diz se há justificativa. O evento MEMBER_ABSENCE_JUSTIFIED (depois do commit) diz só que foi justificada e quais campos mudaram (changedFields), nunca o motivo nem a nota.
+  Aula cancelada responde 409 LESSON_CANCELLED. Turma arquivada não bloqueia, como no PUT da presença de membros.
+  Travas, na ordem do PUT da presença de membros: a aula FOR SHARE, a trava consultiva da presença da aula (attendance.members:<aula>) e a linha da presença FOR UPDATE. Um PUT de correção e uma justificativa ao mesmo tempo terminam um depois do outro: se a correção para present vem primeiro, a justificativa responde 409 MEMBER_ATTENDANCE_NOT_ABSENT; se vem depois, apaga a justificativa.
+  Retorna 200 com a lista da aula da falta depois do commit, a mesma de list-member-attendance (o PUT responde do mesmo jeito).
+  Alocação cancelada depois da falta: a falta ainda pode ser justificada pelo attendanceId do histórico (get-member-attendance-history), mas a linha dela não volta na resposta, porque a lista da aula traz só as alocações confirmadas. Nesse caso o front relê o histórico do membro para mostrar a justificativa.
+  Erros, nesta ordem: 401; 403 FORBIDDEN (sem attendance.correct; o guard responde antes de ler o id e o corpo); 400 VALIDATION_FAILED (reason, note: o corpo inválido responde 400 mesmo com o id mal formado); 404 MEMBER_ATTENDANCE_NOT_FOUND (id mal formado, com corpo válido); 404 MEMBER_ATTENDANCE_NOT_FOUND (id desconhecido ou de presença removida); 403 SELF_ATTENDANCE_NOT_ALLOWED; 409 LESSON_CANCELLED; 409 MEMBER_ATTENDANCE_NOT_ABSENT.
+}
