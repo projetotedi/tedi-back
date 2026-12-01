@@ -30,6 +30,25 @@ Confira se está tudo de pé:
 
 O front (`tedi-front`) em `yarn dev` na porta 5173 já é aceito pelo CORS sem configurar nada.
 
+### Dados de desenvolvimento
+
+`yarn seed:dev` popula o banco local com um conjunto pequeno de dados de todos os módulos, cobrindo os estados de cada entidade: contas de cada perfil, cadastros de membro pendente, recusado e inativo, convites, planos de aula e cursos (com arquivados e pré-requisito), três turmas (concluída, em andamento e planejada) com alunos e matrículas, aulas passadas, futuras, canceladas e remarcadas, alocações, chamadas de membros e alunos (com justificativas e correções) e lançamentos de horas em todos os status e origens. As datas são relativas ao dia em que o seed roda.
+
+- **Só adiciona.** Nunca apaga nem altera o que já está no banco; departamentos e edição com o mesmo nome são reaproveitados.
+- **Roda uma vez.** Se a pessoa com RA `seed-superadmin` já existe, o seed não faz nada. Para recriar, apague o banco (`docker compose down -v`) e rode as migrations de novo.
+- **Nunca em produção.** Recusa rodar com `NODE_ENV=production` e não entra no `start:prod`.
+
+Contas criadas (senha `Senha@123`, ou `DEV_SEED_PASSWORD` do `.env`), todas sem troca de senha pendente:
+
+| Perfil      | RA                                 |
+| ----------- | ---------------------------------- |
+| superadmin  | `seed-superadmin`                  |
+| coordenação | `seed-coordenacao`                 |
+| diretoria   | `seed-diretor-1`, `seed-diretor-2` |
+| membro      | `seed-membro-1` a `seed-membro-3`  |
+
+O e-mail de cada conta é `<RA>@seed.tedi.dev`.
+
 ### Banco de dados local
 
 | Ação                    | Comando                                                           |
@@ -122,6 +141,7 @@ O arquivo `docs/openapi.json` é o contrato que o `tedi-front` consome com **Orv
 | Comando                                           | O que faz                                      |
 | ------------------------------------------------- | ---------------------------------------------- |
 | `yarn dev`                                        | sobe a API em watch mode                       |
+| `yarn seed:dev`                                   | popula o banco local com dados de exemplo      |
 | `yarn test`                                       | testes unitários (sem banco)                   |
 | `yarn test:e2e`                                   | testes e2e (HTTP + Postgres, precisa do banco) |
 | `yarn test:all`                                   | os dois                                        |
