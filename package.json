@@ -10,6 +10,7 @@
     "start:prod": "yarn migration:run:prod && yarn seed:prod && node dist/main.js",
     "seed": "ts-node -r tsconfig-paths/register src/database/seeds/initial-coordinator.seed.ts",
     "seed:prod": "node dist/database/seeds/initial-coordinator.seed.js",
+    "seed:dev": "ts-node -r tsconfig-paths/register src/database/seeds/dev-data.seed.ts",
     "build": "nest build",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",

@@ -24,22 +24,14 @@
 import "reflect-metadata";
 import { config } from "dotenv";
 import { DataSource } from "typeorm";
-import { hash, argon2id } from "argon2";
-import type { HashOptions } from "argon2";
+import { hash } from "argon2";
 import { AppDataSource } from "../data-source";
+import { ARGON2_OPTIONS } from "./argon2-options";
 import { Person } from "../../modules/people/entities/person.entity";
 import { Role } from "../../shared/enums/role.enum";
 
 // Load .env in development (no-op in compiled JS if already loaded by the process).
 config();
-
-/** Argon2id options matching PasswordService defaults (OWASP). */
-const ARGON2_OPTIONS: HashOptions = {
-  type: argon2id,
-  memoryCost: 19456,
-  timeCost: 2,
-  parallelism: 1,
-};
 
 /**
  * Reads and validates required ADMIN_* env vars.
