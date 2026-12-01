@@ -70,7 +70,7 @@ src/
 ├── database/
 │   ├── data-source.ts               # DataSource usado pelo Nest e pelo CLI do TypeORM
 │   ├── migrations/                  # geradas pelo CLI; nunca editar migration já rodada
-│   └── seeds/                       # (próximo passo) dados de desenvolvimento
+│   └── seeds/                       # coordenadora inicial (produção) e dados de desenvolvimento (yarn seed:dev)
 │
 ├── shared/                          # transversal, sem conhecer domínio
 │   ├── pagination/
